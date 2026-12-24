@@ -81,7 +81,7 @@ In Ghostty the window is a script that macOS's `osascript` runs. The command ret
 
 ## Develop
 
-Work in a clone other than the installed one, and run `./overlook.py` there. Tests: `python3 tests/test_overlook.py`.
+Work in a clone other than the installed one, and run `./overlook.py` there. Tests: `python3 tests/test_overlook.py`. CI runs on Linux and skips the tests of the Ghostty window, so run them on a Mac before a release.
 
 To release, add a section to `CHANGELOG.md`, push, and push a `vX.Y.Z` tag once CI is green. `overlook update` picks up the tag and ignores untagged commits.
 
