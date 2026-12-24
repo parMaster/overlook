@@ -13,4 +13,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        env:
+          # this repo uses SHA-256, and the action would set up a SHA-1 one to fetch it into
+          GIT_DEFAULT_HASH: sha256
       - run: python3 tests/test_overlook.py
