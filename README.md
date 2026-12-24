@@ -2,30 +2,37 @@
 
 Browse a Git repo beside your terminal agent, and leave review notes on its files and diffs. One key opens the repo over your [agterm](https://github.com/umputun/agterm) session, or in a window of its own in [Ghostty](https://ghostty.org) on macOS. Submitted notes go back to the agent in the pane you came from.
 
-Needs agterm 0.48+ or Ghostty 1.3+, `git` and `python3` 3.9+. macOS's own `python3` is enough, and there are no packages to install.
+Needs agterm 0.48+ or Ghostty 1.3+, `git`, and Go 1.25+ to install it.
 
 ## Install
 
 ```
-git clone https://github.com/parMaster/overlook.git ~/.local/share/overlook
-mkdir -p ~/.local/bin
-ln -s ~/.local/share/overlook/overlook.py ~/.local/bin/overlook
-~/.local/bin/overlook update
+git clone https://github.com/parMaster/overlook.git
+cd overlook
+make install
 ```
 
-`overlook update` moves the install to the newest release. Run it again whenever you want a newer one; overlook never checks by itself. The command does nothing when the clone has changes of its own.
+This puts one binary, `overlook`, in `~/go/bin`, and it doesn't need the clone to run. `make update` installs the newest release and leaves the clone alone; overlook never checks for one by itself.
+
+Without a clone, this line both installs and updates:
+
+```
+go install github.com/parMaster/overlook@latest
+```
+
+If you have the Python version, 1.0.0, remove it: `rm -rf ~/.local/bin/overlook ~/.local/share/overlook`. Then change the path in your agterm key. Unsent notes are kept.
 
 ### Key in agterm
 
 Add this line to `~/.config/agterm/keymap.conf`, change the chord to taste, then run `agtermctl keymap reload`:
 
 ```
-command "Overlook" cmd+shift+e /bin/zsh -c 'exec "$0"' ~/.local/bin/overlook
+command "Overlook" cmd+shift+e /bin/zsh -c 'exec "$0"' ~/go/bin/overlook
 ```
 
 ### Key in Ghostty
 
-Run `overlook` in the terminal, with `~/.local/bin` on your `PATH`. A Ghostty key can't run a program, but it can type the command for you. This line in Ghostty's config does that, and the `!` makes it work both in zsh and at Claude's prompt:
+Run `overlook` in the terminal, with `~/go/bin` on your `PATH`. A Ghostty key can't run a program, but it can type the command for you. This line in Ghostty's config does that, and the `!` makes it work both in zsh and at Claude's prompt:
 
 ```
 keybind = super+shift+e=text:! overlook\r
@@ -81,9 +88,9 @@ In Ghostty the window is a script that macOS's `osascript` runs. The command ret
 
 ## Develop
 
-Work in a clone other than the installed one, and run `./overlook.py` there. Tests: `python3 tests/test_overlook.py`. CI runs on Linux and skips the tests of the Ghostty window, so run them on a Mac before a release.
+`make install` installs what is in the clone, and `go run .` tries it without installing. Tests: `go test ./...`. CI runs on Linux and skips the tests of the Ghostty window, so run them on a Mac before a release.
 
-To release, add a section to `CHANGELOG.md`, push, and push a `vX.Y.Z` tag once CI is green. `overlook update` picks up the tag and ignores untagged commits.
+To release, add a section to `CHANGELOG.md`, push, and push a `vX.Y.Z` tag once CI is green. `make update` picks up the tag and ignores untagged commits.
 
 ## License
 
