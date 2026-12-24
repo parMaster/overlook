@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Browse a Git repo beside the terminal, and leave review notes on its files and diffs.
 
-Usage: explorer.py      in agterm it opens over the session, from a key or a shell; in Ghostty on macOS it opens a window of its own
+Usage: overlook             in agterm it opens over the session, from a key or a shell; in Ghostty on macOS it opens a window of its own
+       overlook update      move this install to the newest release
 
 The page is a local file that asks a server on 127.0.0.1 for the repo; the server stops once the page is closed.
-The repo is never changed: notes are kept in webrev's temp folder, and a submit types their path into the pane. Runs on macOS's own python3 (3.9).
+The repo is never changed: notes are kept in a temp folder, and a submit types their path into the pane. Runs on macOS's own python3 (3.9).
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ from __future__ import annotations
 import base64
 import fcntl
 import hashlib
+import html
 import json
 import os
 import re
@@ -19,6 +21,7 @@ import secrets
 import stat
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from dataclasses import asdict, dataclass, field, fields
@@ -28,12 +31,16 @@ from socketserver import TCPServer
 from typing import Callable
 from urllib.parse import parse_qs, urlsplit
 
-import webrev
-
-TEMPLATE = webrev.ASSETS / "explorer.html"
-ICONS = webrev.ASSETS / "seti-icons-vscode-1.151.1.json"
-ICON_FONT = webrev.ASSETS / "seti-icons-vscode-1.151.1.woff"
-WINDOW = Path(__file__).resolve().parent / "explorer-window.js"
+# resolved, because the command is a link to this file
+HOME = Path(__file__).resolve().parent
+ASSETS = HOME / "assets"
+TEMPLATE = ASSETS / "page.html"
+INLINED = {"MARKDOWN_IT": ASSETS / "markdown-it-14.1.0.min.js", "HIGHLIGHT": ASSETS / "highlight-11.11.1.min.js",
+           "SHARED_CSS": ASSETS / "shared.css", "SHARED_JS": ASSETS / "shared.js"}
+ICONS = ASSETS / "seti-icons-vscode-1.151.1.json"
+ICON_FONT = ASSETS / "seti-icons-vscode-1.151.1.woff"
+WINDOW = HOME / "window.js"
+RELEASE = re.compile(r"v(\d+)\.(\d+)\.(\d+)")
 MAX_BYTES = 1024 * 1024
 SNIFF_BYTES = 8000
 # a folder like node_modules can hold any number of files, and the page searches the whole list on every key
@@ -60,6 +67,28 @@ CSP = "default-src 'none'; frame-ancestors 'none'"
 
 class Refused(Exception):
     """A request for something outside the repo."""
+
+
+def agtermctl(*args: str) -> subprocess.CompletedProcess[str]:
+    """Run the agterm CLI; it never reads AGTERM_SOCKET, so a session on a custom socket is passed one."""
+    cmd = [os.environ.get("AGTERMCTL") or "agtermctl", *args]
+    if sock := os.environ.get("AGTERM_SOCKET"):
+        cmd += ["--socket", sock]
+    return subprocess.run(cmd, capture_output=True, text=True, check=False)
+
+
+def workdir() -> Path:
+    path = Path(tempfile.gettempdir()) / "overlook"
+    path.mkdir(exist_ok=True)
+    return path
+
+
+def page_color(name: str) -> str:
+    """Return a #rrggbb color from the environment, or "" to keep the theme's."""
+    value = os.environ.get(name, "")
+    if value and not re.fullmatch(r"#[0-9a-fA-F]{6}", value):
+        raise ValueError(f"{name}={value!r} is not a #rrggbb color")
+    return value
 
 
 def git(root: str, *args: str, limit: int = 0) -> tuple[int, bytes]:
@@ -281,7 +310,7 @@ def parse_draft(body: str) -> Draft:
 
 
 def draft_path(session: str, root: str) -> Path:
-    folder = webrev.workdir() / "drafts"
+    folder = workdir() / "drafts"
     folder.mkdir(exist_ok=True)
     return folder / (hashlib.sha256(f"{session}\0{root}".encode()).hexdigest()[:16] + ".json")
 
@@ -352,7 +381,7 @@ def settle(root: str, notes: list[Note]) -> None:
 
 
 def review_text(root: str, notes: list[Note]) -> str:
-    """Return the notes as webrev's annotation records, sorted by file and line, under a word to the agent."""
+    """Return the notes as annotation records, sorted by file and line, under a word to the agent."""
     out = [REVIEW_HEAD.format(root=root)]
     for note in sorted(notes, key=lambda n: (n.path, n.first, n.last, VERSIONS.index(n.version))):
         # a line break in a file name must not start a line of its own
@@ -360,7 +389,8 @@ def review_text(root: str, notes: list[Note]) -> str:
         if note.first == 0:
             head = f"## {path} (file-level)"
         else:
-            head = f"## {path}:{webrev.span_label([note.first, note.last])} ({note.sign})"
+            lines = str(note.first) if note.first == note.last else f"{note.first}-{note.last}"
+            head = f"## {path}:{lines} ({note.sign})"
             head += " staged" if note.version in ("staged", "old-staged") else ""
             head += " outdated" if note.stale else ""
         quote = [f"> {q}".rstrip() for q in note.quote.split("\n")] if note.first else []
@@ -380,7 +410,7 @@ class Overlay:
     def open(self, page_file: Path) -> str:
         """Open the page and return "", or why it did not open."""
         # a local file paints at once; a URL showed the web view's white until the first response was drawn
-        res = webrev.agtermctl("session", "overlay", "open", "--html", str(page_file), "--js", "--chromeless", "--size-percent", "95",
+        res = agtermctl("session", "overlay", "open", "--html", str(page_file), "--js", "--chromeless", "--size-percent", "95",
                                "--target", self.session, "--json")
         try:
             reply = json.loads(res.stdout)
@@ -394,17 +424,17 @@ class Overlay:
 
     def state(self) -> str:
         """Return open, closed or unknown. A page missing from one window's tree may sit in another window."""
-        res = webrev.agtermctl("tree", "--json")
+        res = agtermctl("tree", "--json")
         if res.returncode == 0 and self.page_id in res.stdout:
             return "open"
-        res = webrev.agtermctl("window", "list", "--json")
+        res = agtermctl("window", "list", "--json")
         try:
             windows = [w["id"] for w in json.loads(res.stdout)["result"]["windows"] if w.get("open")]
         except (ValueError, KeyError, TypeError):
             return "unknown"
         state = "closed"
         for window in windows:
-            res = webrev.agtermctl("tree", "--json", "--window", window)
+            res = agtermctl("tree", "--json", "--window", window)
             if res.returncode != 0:
                 state = "unknown"
             elif self.page_id in res.stdout:
@@ -422,7 +452,7 @@ class Overlay:
 
     def type_line(self, line: str) -> None:
         """Type a line into the pane without Return; raise OSError when agterm refuses."""
-        res = webrev.agtermctl("session", "type", line, "--target", self.session, *(["--pane", self.pane] if self.pane else []))
+        res = agtermctl("session", "type", line, "--target", self.session, *(["--pane", self.pane] if self.pane else []))
         if res.returncode != 0:
             raise OSError((res.stderr or res.stdout).strip() or f"agtermctl exited {res.returncode}")
 
@@ -430,13 +460,13 @@ class Overlay:
         # the page may already be gone, and then the slot can hold someone else's overlay
         with self.lock:
             if self.page_id and self.state() == "open":
-                webrev.agtermctl("session", "overlay", "close", "--target", self.session)
+                agtermctl("session", "overlay", "close", "--target", self.session)
 
     def say(self, text: str) -> None:
         """Show a short message over the session. A HUD needs the overlay slot, so a taken slot gets a dialog instead."""
-        print(f"explorer: {text}", file=sys.stderr)
-        if webrev.agtermctl("session", "hud", "open", text, "--hide-after", "4", "--target", self.session).returncode != 0:
-            webrev.agtermctl("ask", text, "--button", "ok=OK", "--no-block", "--target", self.session)
+        print(text, file=sys.stderr)
+        if agtermctl("session", "hud", "open", text, "--hide-after", "4", "--target", self.session).returncode != 0:
+            agtermctl("ask", text, "--button", "ok=OK", "--no-block", "--target", self.session)
 
 
 def ghostty(script: str, *args: str) -> str:
@@ -478,7 +508,7 @@ class Window:
 
     def open(self, page_file: Path) -> str:
         colors = ghostty_colors()
-        background = webrev.page_color("WEBREV_BACKGROUND") or colors.get("background") or "#1e1e1e"
+        background = page_color("OVERLOOK_BACKGROUND") or colors.get("background") or "#1e1e1e"
         self.proc = subprocess.Popen(["osascript", "-l", "JavaScript", str(WINDOW), str(page_file), json.dumps(colors), background],
                                      stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         noise = []
@@ -634,7 +664,7 @@ class Handler(BaseHTTPRequestHandler):
             if not draft.notes:
                 self.fail(400, "no notes to submit")
                 return
-            review = webrev.workdir() / f"review-{secrets.token_hex(4)}.md"
+            review = workdir() / f"review-{secrets.token_hex(4)}.md"
             review.write_text(review_text(server.root, draft.notes), encoding="utf-8")
             # typed while the page is open, so a refusal can still be shown there; the process ends soon after it closes
             server.overlay.type_line(f"Address my code review notes in {review}")
@@ -657,35 +687,43 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def page(root: str, server: Server) -> str:
-    # the page looks like webrev, so it follows webrev's color settings
-    data = {"background": webrev.page_color("WEBREV_BACKGROUND"), "foreground": webrev.page_color("WEBREV_FOREGROUND"),
+    """Return the page with the libraries, the shared assets and its data inlined."""
+    data = {"background": page_color("OVERLOOK_BACKGROUND"), "foreground": page_color("OVERLOOK_FOREGROUND"),
             "server": server.url, "icons": json.loads(ICONS.read_text(encoding="utf-8")),
             "iconFont": base64.b64encode(ICON_FONT.read_bytes()).decode()}
-    html = webrev.fill_template(TEMPLATE, os.path.basename(root), "", data)
-    # the first match is the meta tag, which comes before the title and the page data
-    return html.replace("__EXPLORER_CSP__", PAGE_CSP.format(server=server.origin), 1)
+    text = TEMPLATE.read_text(encoding="utf-8")
+    text = text.replace("__OVERLOOK_CSP__", PAGE_CSP.format(server=server.origin))
+    text = text.replace("__OVERLOOK_TITLE__", html.escape(os.path.basename(root)))
+    for name, path in INLINED.items():
+        lib = path.read_text(encoding="utf-8")
+        for closing in ("</script", "</style"):
+            if closing in lib.lower():
+                raise ValueError(f"{path} contains {closing} and cannot be inlined")
+        text = text.replace(f"/*__OVERLOOK_{name}__*/", lib)
+    # json escapes nothing that ends a script element, so "<" is encoded to keep a "</script>" in the data inert
+    return text.replace("__OVERLOOK_DATA__", json.dumps(data).replace("<", "\\u003c"))
 
 
 def explore(overlay: Overlay | Window, start: str) -> int:
     root = repo_root(start)
     if not root:
-        overlay.say("Code explorer: not a Git repo")
+        overlay.say("Overlook:not a Git repo")
         return 1
     if isinstance(overlay, Window) and not overlay.claim(root):
-        overlay.say("Code explorer: already open for this terminal and repo")
+        overlay.say("Overlook:already open for this terminal and repo")
         return 1
     # the file holds the server's token, and the user's own temp folder keeps it private
-    page_file = webrev.workdir() / f"explorer-{secrets.token_hex(8)}.html"
+    page_file = workdir() / f"page-{secrets.token_hex(8)}.html"
     try:
         server = Server(root, overlay)
         page_file.write_text(page(root, server), encoding="utf-8")
     except (OSError, ValueError) as e:
-        overlay.say(f"Code explorer: {e}"[:200])
+        overlay.say(f"Overlook:{e}"[:200])
         return 1
     try:
         threading.Thread(target=server.serve_forever, daemon=True).start()
         if error := overlay.open(page_file):
-            overlay.say(f"Code explorer: {error}"[:200])
+            overlay.say(f"Overlook:{error}"[:200])
             return 1
         overlay.wait_closed()
         return 0
@@ -702,7 +740,7 @@ def explore_detached(start: str) -> int:
             reply = pipe.read()
         if reply == "ok":
             return 0
-        print(f"explorer: {reply or 'stopped before the window opened'}", file=sys.stderr)
+        print(reply or "Overlook: stopped before the window opened", file=sys.stderr)
         return 1
     code = 1
     try:
@@ -722,14 +760,49 @@ def explore_detached(start: str) -> int:
             window.session = ghostty("get id of focused terminal of selected tab of front window")
             code = explore(window, start)
         except OSError as e:
-            window.say(f"Code explorer: {e}")
+            window.say(f"Overlook:{e}")
     finally:
         # never return into the caller's copy of the program
         os._exit(code)
 
 
+def update() -> int:
+    """Move this install, a Git clone, to the newest release tag."""
+    def run(*args: str) -> str:
+        res = subprocess.run(["git", *args], cwd=HOME, stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False)
+        if res.returncode != 0:
+            raise OSError(res.stderr.strip() or f"git {args[0]} exited {res.returncode}")
+        return res.stdout.strip()
+
+    try:
+        if os.path.realpath(run("rev-parse", "--show-toplevel")) != str(HOME):
+            raise OSError(f"{HOME} is not a clone of its own")
+        run("fetch", "--quiet", "--tags", "origin")
+        if run("status", "--porcelain") or run("rev-list", "--max-count=1", "HEAD", "--not", "--remotes", "--tags"):
+            raise OSError(f"{HOME} has changes of its own, so it stays as it is")
+        releases = [tag for tag in run("tag", "--list").split("\n") if RELEASE.fullmatch(tag)]
+        if not releases:
+            raise OSError("there is no release yet")
+        newest = max(releases, key=lambda tag: [int(n) for n in RELEASE.fullmatch(tag).groups()])
+        if run("rev-parse", "HEAD") == run("rev-parse", f"{newest}^{{commit}}"):
+            print(f"Overlook: {newest} is the newest release")
+            return 0
+        before = run("describe", "--tags", "--always")
+        run("checkout", "--quiet", "--detach", newest)
+        print(f"Overlook: updated from {before} to {newest}")
+        return 0
+    except OSError as e:
+        print(f"Overlook: not updated: {e}", file=sys.stderr)
+        return 1
+
+
 def main() -> int:
-    # an agterm key passes AGT_* names, while a session's shell and webrev's agtermctl() use AGTERM_*
+    if sys.argv[1:] == ["update"]:
+        return update()
+    if sys.argv[1:]:
+        print(__doc__.strip())
+        return 0 if sys.argv[1] in ("-h", "--help") else 2
+    # an agterm key passes AGT_* names, while a session's shell and agtermctl() use AGTERM_*
     for key, shell in (("AGT_SESSION_ID", "AGTERM_SESSION_ID"), ("AGT_SOCKET", "AGTERM_SOCKET")):
         if os.environ.get(key):
             os.environ[shell] = os.environ[key]
@@ -739,7 +812,7 @@ def main() -> int:
             return explore(Overlay(session, pane=os.environ.get("AGT_PANE", "")), os.environ.get("AGT_SESSION_PWD") or os.getcwd())
         if sys.platform == "darwin" and os.environ.get("TERM_PROGRAM") == "ghostty":
             return explore_detached(os.getcwd())
-        print("explorer: this works in agterm (AGTERM_SESSION_ID is not set) and in Ghostty on macOS (TERM_PROGRAM is not ghostty)", file=sys.stderr)
+        print("Overlook: this works in agterm (AGTERM_SESSION_ID is not set) and in Ghostty on macOS (TERM_PROGRAM is not ghostty)", file=sys.stderr)
         return 1
     except KeyboardInterrupt:
         return 130

@@ -1,0 +1,90 @@
+# overlook
+
+Browse a Git repo beside your terminal agent, and leave review notes on its files and diffs. One key opens the repo over your [agterm](https://github.com/umputun/agterm) session, or in a window of its own in [Ghostty](https://ghostty.org) on macOS. Submitted notes go back to the agent in the pane you came from.
+
+Needs agterm 0.48+ or Ghostty 1.3+, `git` and `python3` 3.9+. macOS's own `python3` is enough, and there are no packages to install.
+
+## Install
+
+```
+git clone https://github.com/parMaster/overlook.git ~/.local/share/overlook
+mkdir -p ~/.local/bin
+ln -s ~/.local/share/overlook/overlook.py ~/.local/bin/overlook
+~/.local/bin/overlook update
+```
+
+`overlook update` moves the install to the newest release. Run it again whenever you want a newer one; overlook never checks by itself. The command does nothing when the clone has changes of its own.
+
+### Key in agterm
+
+Add this line to `~/.config/agterm/keymap.conf`, change the chord to taste, then run `agtermctl keymap reload`:
+
+```
+command "Overlook" cmd+shift+e /bin/zsh -c 'exec "$0"' ~/.local/bin/overlook
+```
+
+### Key in Ghostty
+
+Run `overlook` in the terminal, with `~/.local/bin` on your `PATH`. A Ghostty key can't run a program, but it can type the command for you. This line in Ghostty's config does that, and the `!` makes it work both in zsh and at Claude's prompt:
+
+```
+keybind = super+shift+e=text:! overlook\r
+```
+
+The key types into whatever has the focus, so don't press it in vim or with a half-written prompt. Press it while Claude is idle: a busy Claude gets the line as a message instead of running it. To open overlook at any time, use another tab or split, or bind the command in a launcher.
+
+## Use
+
+- **Files** is the tree of tracked and untracked files, with change marks. `vendor/` starts folded. In a repo with over 1000 files of its own, every folder does.
+- **Changes** lists the staged, unstaged and untracked files. A partly staged file is in two groups, and each entry opens its own diff.
+- Code is highlighted, and markdown opens rendered. A file or diff over 1 MB, or a binary file, shows a short message instead.
+- The page reads the repo again when it gets focus. The open file, the scroll position and the unfolded folders stay.
+- **Notes** go on a line of code, a markdown block, a line of a diff or a whole file. Press `a` or click a line number. Closing the page keeps them, even a half-written one, until the system cleans its temp folder. Each session and repo has its own. In Ghostty each terminal counts as a session, so notes stay with the tab or split they were written from.
+- A note follows its line when the file changes. When the line is gone, the note is marked outdated. A note on a staged diff shows only there, because the staged file can have other line numbers than the file on disk.
+- **Submit** writes all notes to a file and types `Address my code review notes in <file>` into the pane or the Ghostty terminal you started from. It doesn't press Return, so you can add to the prompt first. Claude may ask once per session for permission to read that file, because it is outside the repo.
+
+| Key | Action |
+|-----|--------|
+| `↑` / `↓` | move in the sidebar or the file |
+| `←` / `→` | fold / unfold a folder or open a file; `Enter` opens too |
+| `⇧↑` / `⇧↓`, `⇧PgUp` / `⇧PgDn` | scroll the file while the sidebar keeps the focus |
+| `tab` | switch between the sidebar and the file |
+| `⌘P` | find a file by name, also while you type a note; finds ignored files too while `i` shows them |
+| `/` | search the open file; `]` / `[` step through the matches, `esc` clears them |
+| `c` | switch between Files and Changes |
+| `d` | step through the file, its unstaged diff and its staged diff |
+| `s` | markdown: rendered or source |
+| `i` | show or hide ignored files |
+| `w` | wrap long lines or not |
+| `g` / `G`, `PgUp` / `PgDn` | top / bottom, page up / down |
+| `a` or `Enter`, in the file | write or edit a note on the current line |
+| `f` | note on the whole file |
+| `n` / `p` | next / previous note, across files |
+| `m` | list the notes and jump to one |
+| `⌘↵` / `esc`, in a note | save / cancel |
+| `⌘↵` twice | submit the notes |
+| `r` | refresh |
+| `q` | close and keep the notes |
+
+The page uses the terminal's theme. To choose your own colors, set `OVERLOOK_BACKGROUND` and `OVERLOOK_FOREGROUND` to `#rrggbb` values in `~/.zshenv`. If Ghostty has a separate light and dark theme, the page always takes the light one, and these two change that.
+
+## How it works
+
+```
+key ─▶ overlook ─┬─ server on 127.0.0.1, stops a few seconds after the page closes
+                 └─ page file ─▶ overlay, or a window in Ghostty ─▶ fetch() to the server
+```
+
+The page opens as a local file, so it paints dark at once; a page loaded from the server flashed white first. The server answers only its own page: the address holds a random token. It refuses any path that leads outside the repo, and it never changes the repo or the index. Notes are kept in the system's temp folder.
+
+In Ghostty the window is a script that macOS's `osascript` runs. The command returns once the window is up, and the server stops when it closes. A terminal and repo have one window at a time. macOS may ask once whether to allow control of Ghostty, which finds your terminal and types the submitted line.
+
+## Develop
+
+Work in a clone other than the installed one, and run `./overlook.py` there. Tests: `python3 tests/test_overlook.py`.
+
+To release, add a section to `CHANGELOG.md`, push, and push a `vX.Y.Z` tag once CI is green. `overlook update` picks up the tag and ignores untagged commits.
+
+## License
+
+MIT. Bundled: [markdown-it](https://github.com/markdown-it/markdown-it) (MIT), [highlight.js](https://github.com/highlightjs/highlight.js) (BSD-3-Clause), and the file icons of VS Code's default theme, [Seti](https://github.com/jesseweed/seti-ui) (MIT). Their licenses are in `assets/`.

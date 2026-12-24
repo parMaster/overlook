@@ -1,11 +1,11 @@
 <!doctype html>
-<html data-style="__WEBREV_STYLE__">
+<html>
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="__EXPLORER_CSP__">
-<title>__WEBREV_TITLE__</title>
+<meta http-equiv="Content-Security-Policy" content="__OVERLOOK_CSP__">
+<title>__OVERLOOK_TITLE__</title>
 <style>
-/*__WEBREV_SHARED_CSS__*/
+/*__OVERLOOK_SHARED_CSS__*/
 html, body { height: 100%; }
 body { display: grid; grid-template: 32px minmax(0, 1fr) 24px / clamp(180px, 24%, 380px) minmax(0, 1fr); }
 header, footer { grid-column: 1 / -1; }
@@ -110,13 +110,13 @@ tr.slot .free { width: 0; }
   <span><b>i</b> ignored</span><span><b>w</b> wrap</span><span><b>r</b> refresh</span><span><b>q</b> close</span>
 </footer>
 <div id="toc" hidden><div class="toc-panel"><input class="toc-q" type="text" placeholder="find file" autocomplete="off" spellcheck="false"><div class="toc-list"></div></div></div>
-<script type="application/json" id="page-data">__WEBREV_DATA__</script>
-<script>/*__WEBREV_MARKDOWN_IT__*/</script>
-<script>/*__WEBREV_HIGHLIGHT__*/</script>
-<script>/*__WEBREV_SHARED_JS__*/</script>
+<script type="application/json" id="page-data">__OVERLOOK_DATA__</script>
+<script>/*__OVERLOOK_MARKDOWN_IT__*/</script>
+<script>/*__OVERLOOK_HIGHLIGHT__*/</script>
+<script>/*__OVERLOOK_SHARED_JS__*/</script>
 <script>
 (() => {
-  const {applyTheme, esc, highlightLines, codeHTML, renderMarkdown, fuzzy, textSearch} = webrevShared;
+  const {applyTheme, esc, highlightLines, codeHTML, renderMarkdown, fuzzy, textSearch} = shared;
   const pageData = JSON.parse(document.getElementById('page-data').textContent);
   applyTheme(pageData);
   // the page is a local file, so every call names the server in full
@@ -685,7 +685,7 @@ tr.slot .free { width: 0; }
     });
   };
 
-  // text search in the open file, with webrev's keys: / opens the list, ] and [ step, esc clears
+  // text search in the open file: / opens the list, ] and [ step, esc clears
   const searchBtn = $('search-btn');
   let search = null;                 // {typed, path, hits, i}
   const startSearch = (typed, el) => {

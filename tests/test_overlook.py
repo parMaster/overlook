@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Checks for explorer.py: what it reads from Git, what it refuses, how it keeps and submits notes, and when it stops."""
+"""Checks for overlook.py: what it reads from Git, what it refuses, how it keeps and submits notes, and when it stops."""
 
 import hashlib
 import http.client
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -16,9 +17,9 @@ from pathlib import Path
 from unittest import mock
 from urllib.parse import urlencode
 
-SCRIPTS = Path(__file__).resolve().parent.parent / "plugins" / "agterm" / "scripts"
-sys.path.insert(0, str(SCRIPTS))
-import explorer  # noqa: E402
+HOME = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(HOME))
+import overlook  # noqa: E402
 
 POLL = 0.2
 
@@ -89,7 +90,7 @@ class RepoCase(unittest.TestCase):
         self.git("commit", "-qm", "x")
 
     def rows(self, path: str, group: str, old: str = "") -> list:
-        return [r for h in explorer.diff(self.root, path, old, group)["hunks"] for r in h["rows"]]
+        return [r for h in overlook.diff(self.root, path, old, group)["hunks"] for r in h["rows"]]
 
 
 class TestGit(RepoCase):
@@ -105,45 +106,45 @@ class TestGit(RepoCase):
         self.write("debug.log", "x")
         self.write("build/out.bin", "x")
         (self.repo / "gone.txt").unlink()
-        got = explorer.tree(self.root)
+        got = overlook.tree(self.root)
         self.assertEqual(got["files"], sorted([".gitignore", "a b.txt", "gone.txt", "naïve.md", "new ü.txt", "src/x.go"]))
         self.assertEqual(got["unstaged"], [{"path": "a b.txt", "mark": "M"}, {"path": "gone.txt", "mark": "D"}])
         self.assertEqual(got["staged"], [{"path": "naïve.md", "mark": "M"}])
         self.assertEqual(got["untracked"], [{"path": "new ü.txt", "mark": "?"}])
         self.assertEqual((got["branch"], got["root"]), ("main", "repo"))
         # ignored files come only from the per-folder listing, and .git never does
-        listed = explorer.folder(self.root, "")["entries"]
+        listed = overlook.folder(self.root, "")["entries"]
         self.assertIn({"name": "debug.log", "dir": False}, listed)
         self.assertIn({"name": "build", "dir": True}, listed)
         self.assertNotIn(".git", [e["name"] for e in listed])
-        self.assertEqual(explorer.folder(self.root, "build")["entries"], [{"name": "out.bin", "dir": False}])
+        self.assertEqual(overlook.folder(self.root, "build")["entries"], [{"name": "out.bin", "dir": False}])
 
     def test_ignored_files_are_listed_on_demand(self) -> None:
         self.commit(**{".gitignore": "tmp/\n*.log\n", "a.txt": "one\n"})
         for name in ("tmp/x/é y.md", "b.log", "new.txt"):
             self.write(name, "x")
-        self.assertEqual(explorer.ignored_files(self.root), {"files": ["b.log", "tmp/x/é y.md"], "more": False})
-        with mock.patch.object(explorer, "IGNORED_BYTES", 10):
-            self.assertEqual(explorer.ignored_files(self.root), {"files": ["b.log"], "more": True})
+        self.assertEqual(overlook.ignored_files(self.root), {"files": ["b.log", "tmp/x/é y.md"], "more": False})
+        with mock.patch.object(overlook, "IGNORED_BYTES", 10):
+            self.assertEqual(overlook.ignored_files(self.root), {"files": ["b.log"], "more": True})
 
     def test_partly_staged_file_has_two_diffs(self) -> None:
         self.commit(**{"a.txt": "one\n"})
         self.write("a.txt", "one\ntwo\n")
         self.git("add", "a.txt")
         self.write("a.txt", "one\ntwo\nthree\n")
-        got = explorer.tree(self.root)
+        got = overlook.tree(self.root)
         self.assertEqual((got["staged"], got["unstaged"]), ([{"path": "a.txt", "mark": "M"}],) * 2)
         self.assertEqual(self.rows("a.txt", "staged"), [[" ", 1, 1, "one"], ["+", 0, 2, "two"]])
         self.assertEqual(self.rows("a.txt", "unstaged"), [[" ", 1, 1, "one"], [" ", 2, 2, "two"], ["+", 0, 3, "three"]])
 
     def open_all(self) -> dict:
         """Open every entry of the change lists and return what each showed."""
-        got = explorer.tree(self.root)
+        got = overlook.tree(self.root)
         shown = {}
         for group in ("staged", "unstaged", "untracked"):
             for e in got[group]:
-                explorer.file_text(self.root, e["path"])
-                shown[group, e["path"], e["mark"]] = explorer.diff(self.root, e["path"], e.get("old", ""), group)
+                overlook.file_text(self.root, e["path"])
+                shown[group, e["path"], e["mark"]] = overlook.diff(self.root, e["path"], e.get("old", ""), group)
         return shown
 
     def test_every_kind_of_change_opens(self) -> None:
@@ -164,10 +165,10 @@ class TestGit(RepoCase):
         self.assertEqual(got["untracked", "loose.txt", "?"]["hunks"][0]["rows"], [["+", 0, 1, "a"], ["+", 0, 2, "b"]])
         self.assertEqual(len(got["untracked", "*.txt", "?"]["hunks"][0]["rows"]), 1)
         self.assertEqual(got["untracked", "empty", "?"]["hunks"], [])
-        self.assertIn("not in the working tree", explorer.file_text(self.root, "del.txt")["message"])
+        self.assertIn("not in the working tree", overlook.file_text(self.root, "del.txt")["message"])
 
     def test_repo_without_commits(self) -> None:
-        self.assertEqual(explorer.tree(self.root)["files"], [])
+        self.assertEqual(overlook.tree(self.root)["files"], [])
         self.write("a.txt", "one\n")
         self.git("add", "a.txt")
         self.write("a.txt", "two\n")
@@ -176,7 +177,7 @@ class TestGit(RepoCase):
         self.assertEqual(got["staged", "a.txt", "A"]["hunks"][0]["rows"], [["+", 0, 1, "one"]])
         self.assertEqual(got["unstaged", "a.txt", "M"]["hunks"][0]["rows"], [["-", 1, 0, "one"], ["+", 0, 1, "two"]])
         self.assertEqual(got["untracked", "b.txt", "?"]["hunks"][0]["rows"], [["+", 0, 1, "b"]])
-        self.assertEqual(explorer.tree(self.root)["branch"], "main")
+        self.assertEqual(overlook.tree(self.root)["branch"], "main")
 
     def test_conflict_opens(self) -> None:
         self.commit(**{"a.txt": "base\n"})
@@ -186,7 +187,7 @@ class TestGit(RepoCase):
         self.commit(**{"a.txt": "main\n"})
         with self.assertRaises(subprocess.CalledProcessError):
             self.git("merge", "side")
-        self.assertEqual(explorer.tree(self.root)["files"], ["a.txt"])
+        self.assertEqual(overlook.tree(self.root)["files"], ["a.txt"])
         self.assertIn(["+", 0, 1, "<<<<<<< HEAD"], self.open_all()["unstaged", "a.txt", "U"]["hunks"][0]["rows"])
 
     def test_diff_ignores_user_config(self) -> None:
@@ -209,11 +210,11 @@ class TestGit(RepoCase):
         self.write("a.txt", "line\n" * 300_000)
         self.write("big.txt", "line\n" * 300_000)
         self.write("pic.png", b"\x89PNG\0\0")
-        self.assertIn("Too large", explorer.file_text(self.root, "a.txt")["message"])
-        self.assertIn("too large", explorer.diff(self.root, "a.txt", "", "unstaged")["message"])
-        self.assertIn("Too large", explorer.diff(self.root, "big.txt", "", "untracked")["message"])
-        self.assertIn("Binary", explorer.file_text(self.root, "pic.png")["message"])
-        self.assertIn("folder", explorer.file_text(self.root, ".")["message"])
+        self.assertIn("Too large", overlook.file_text(self.root, "a.txt")["message"])
+        self.assertIn("too large", overlook.diff(self.root, "a.txt", "", "unstaged")["message"])
+        self.assertIn("Too large", overlook.diff(self.root, "big.txt", "", "untracked")["message"])
+        self.assertIn("Binary", overlook.file_text(self.root, "pic.png")["message"])
+        self.assertIn("folder", overlook.file_text(self.root, ".")["message"])
 
     def test_browsing_leaves_the_index_alone(self) -> None:
         self.commit(**{"a.txt": "one\n", "b.txt": "two\n"})
@@ -223,7 +224,7 @@ class TestGit(RepoCase):
         index = self.repo / ".git" / "index"
         before = (hashlib.sha256(index.read_bytes()).hexdigest(), index.stat().st_mtime_ns)
         self.open_all()
-        explorer.folder(self.root, "")
+        overlook.folder(self.root, "")
         self.assertEqual((hashlib.sha256(index.read_bytes()).hexdigest(), index.stat().st_mtime_ns), before)
 
 
@@ -235,8 +236,8 @@ def note(path: str, first: int, quote: str, **more: object) -> dict:
 
 class TestNotes(RepoCase):
     def settled(self, *items: dict) -> list:
-        notes = [explorer.parse_note(n) for n in items]
-        explorer.settle(self.root, notes)
+        notes = [overlook.parse_note(n) for n in items]
+        overlook.settle(self.root, notes)
         return [(n.first, n.last, n.stale) for n in notes]
 
     def test_note_follows_its_lines(self) -> None:
@@ -262,7 +263,7 @@ class TestNotes(RepoCase):
         notes = [note("b.go", 10, "\treturn nil", sign="+", version="staged", text="swallows the error\n## b.go:1 ( )\nend\n"),
                  note("b.go", 9, "old()", sign="-", version="old-unstaged", stale=True), note("b.go", 0, "", text="split it"),
                  note("a.md", 3, "one\n\ntwo", text="why ??")]
-        text = explorer.review_text("/r", [explorer.parse_note(n) for n in notes])
+        text = overlook.review_text("/r", [overlook.parse_note(n) for n in notes])
         self.assertIn("Answer a note that asks a question in chat", text)
         self.assertEqual(text[text.index("## "):], """## a.md:3-5 ( )
 > one
@@ -285,18 +286,18 @@ end
 """)
         # a line break of any kind in a name or a note cannot start a record
         for n in (note("x\n## y:1 ( )", 1, "q"), note("x", 1, "q", text="a\r## y:1 ( )"), note("x", 1, "q", text="a\u2028## y:1 ( )")):
-            self.assertEqual(sum(line.startswith("## ") for line in explorer.review_text("/r", [explorer.parse_note(n)]).splitlines()), 1)
+            self.assertEqual(sum(line.startswith("## ") for line in overlook.review_text("/r", [overlook.parse_note(n)]).splitlines()), 1)
 
     def test_draft_is_kept_per_session_and_repo(self) -> None:
-        with mock.patch.object(explorer.webrev, "workdir", return_value=self.tmp):
-            path = explorer.draft_path("S", "/r")
-            self.assertEqual(len({path, explorer.draft_path("S2", "/r"), explorer.draft_path("S", "/r2")}), 3)
-            draft = explorer.parse_draft(json.dumps({"notes": [note("a", 1, "x")], "editing": note("b", 2, "y", text="half")}))
-            explorer.save_draft(path, draft)
-            self.assertEqual(explorer.load_draft(path), draft)
+        with mock.patch.object(overlook, "workdir", return_value=self.tmp):
+            path = overlook.draft_path("S", "/r")
+            self.assertEqual(len({path, overlook.draft_path("S2", "/r"), overlook.draft_path("S", "/r2")}), 3)
+            draft = overlook.parse_draft(json.dumps({"notes": [note("a", 1, "x")], "editing": note("b", 2, "y", text="half")}))
+            overlook.save_draft(path, draft)
+            self.assertEqual(overlook.load_draft(path), draft)
             path.write_text("not json")
-            self.assertEqual(explorer.load_draft(path), explorer.Draft())
-            explorer.save_draft(path, explorer.Draft())
+            self.assertEqual(overlook.load_draft(path), overlook.Draft())
+            overlook.save_draft(path, overlook.Draft())
             self.assertEqual(list(path.parent.iterdir()), [])
 
 
@@ -305,7 +306,7 @@ class TestServer(RepoCase):
         super().setUp()
         work = self.tmp / "work"
         work.mkdir()
-        patch = mock.patch.object(explorer.webrev, "workdir", return_value=work)
+        patch = mock.patch.object(overlook, "workdir", return_value=work)
         patch.start()
         self.addCleanup(patch.stop)
         self.work = work
@@ -314,7 +315,7 @@ class TestServer(RepoCase):
         (self.repo / "out").symlink_to(self.tmp / "secret")
         (self.repo / "outdir").symlink_to(self.tmp)
         (self.repo / "in").symlink_to("a.txt")
-        self.server = explorer.Server(self.root, explorer.Overlay("S", "PAGE-1"))
+        self.server = overlook.Server(self.root, overlook.Overlay("S", "PAGE-1"))
         self.addCleanup(self.server.server_close)
         threading.Thread(target=self.server.serve_forever, args=(0.02,), daemon=True).start()
         self.addCleanup(self.server.shutdown)
@@ -331,14 +332,13 @@ class TestServer(RepoCase):
         return res.status, res.read().decode()
 
     def test_page_calls_only_its_server(self) -> None:
-        page = explorer.page(self.root, self.server)
-        self.assertNotIn("__WEBREV_", page)
-        self.assertNotIn("__EXPLORER_", page)
+        page = overlook.page(self.root, self.server)
+        self.assertNotIn("__OVERLOOK_", page)
         self.assertIn(f"connect-src {self.server.origin};", page)
         self.assertIn(json.dumps(self.server.url), page)
 
     def test_every_icon_exists(self) -> None:
-        data = json.loads(explorer.ICONS.read_text(encoding="utf-8"))
+        data = json.loads(overlook.ICONS.read_text(encoding="utf-8"))
         for name, icon in {**data["names"], **data["extensions"], "": data["default"]}.items():
             self.assertIn(icon, data["icons"], name)
             self.assertEqual(name, name.lower())
@@ -350,7 +350,7 @@ class TestServer(RepoCase):
                 self.assertRegex(color, r"^(#[0-9a-f]{6})?$")
         self.assertEqual([data["names"].get(n) for n in ("makefile", "readme.md", "go.mod")], ["_makefile", "_info", "_go2"])
         self.assertEqual([data["extensions"].get(n) for n in ("go", "md", "dockerfile", "sh")], ["_go2", "_markdown", "_docker", "_shell"])
-        self.assertEqual(explorer.ICON_FONT.read_bytes()[:4], b"wOFF")
+        self.assertEqual(overlook.ICON_FONT.read_bytes()[:4], b"wOFF")
 
     def test_answers_the_local_page_only(self) -> None:
         # the page is a local file, whose fetch() calls carry Origin: null
@@ -394,9 +394,9 @@ class TestServer(RepoCase):
     def test_notes_survive_closing(self) -> None:
         half = note("a.txt", 1, "one", id="h", text="half")
         self.assertEqual(self.ask("notes", method="POST", body={"notes": [note("a.txt", 1, "one")], "editing": half})[0], 200)
-        # another run of the explorer finds them, at the line's new place
+        # another run finds them, at the line's new place
         self.write("a.txt", "top\none\n")
-        again = explorer.Server(self.root, explorer.Overlay("S"))
+        again = overlook.Server(self.root, overlook.Overlay("S"))
         self.addCleanup(again.server_close)
         self.server.draft = again.draft
         got = json.loads(self.ask("notes")[1])
@@ -408,7 +408,7 @@ class TestServer(RepoCase):
         for body in ("", "x", "[]", {"notes": 1}, {"notes": [1]}, {"notes": [{"id": "x"}]}, {"notes": [{**good, "extra": 1}]}, {"notes": [{**good, "first": "1"}]},
                      {"notes": [{**good, "last": 0}]}, {"notes": [{**good, "version": "x"}]}, {"notes": [{**good, "text": None}]}, {"notes": [{**good, "before": 5}]}):
             self.assertEqual(self.ask("notes", method="POST", body=body)[0], 400, body)
-        self.assertEqual(self.ask("notes", method="POST", headers={"Content-Length": str(explorer.MAX_BYTES + 1)})[0], 413)
+        self.assertEqual(self.ask("notes", method="POST", headers={"Content-Length": str(overlook.MAX_BYTES + 1)})[0], 413)
         self.assertEqual(self.ask("notes", method="POST", headers={"Content-Length": "-1"})[0], 411)
         self.assertEqual(self.ask("submit", method="POST", body={"notes": []})[0], 400)
         self.assertFalse(self.server.draft.exists())
@@ -418,14 +418,14 @@ class TestServer(RepoCase):
         for pane in ("", "right", "scratch"):
             self.server.overlay.pane = pane
             self.ask("notes", method="POST", body=body)
-            with mock.patch.object(explorer.webrev, "agtermctl", return_value=subprocess.CompletedProcess([], 1, "", "no such pane")):
+            with mock.patch.object(overlook, "agtermctl", return_value=subprocess.CompletedProcess([], 1, "", "no such pane")):
                 code, reply = self.ask("submit", method="POST", body=body)
             self.assertEqual(code, 500)
             self.assertIn("no such pane", json.loads(reply)["error"])
             self.assertTrue(self.server.draft.exists())
             for f in self.work.glob("review-*.md"):
                 f.unlink()
-            with mock.patch.object(explorer.webrev, "agtermctl", return_value=subprocess.CompletedProcess([], 0, '{"result":{"windows":[]}}', "")) as m:
+            with mock.patch.object(overlook, "agtermctl", return_value=subprocess.CompletedProcess([], 0, '{"result":{"windows":[]}}', "")) as m:
                 self.assertEqual(self.ask("submit", method="POST", body=body)[0], 200)
                 review, = self.work.glob("review-*.md")
                 # typed before anything else, since the process ends once the overlay is closed
@@ -438,7 +438,7 @@ class TestServer(RepoCase):
 
     def test_close_closes_only_its_own_page(self) -> None:
         for tree, want in (('{"htmlOverlays":[{"id":"PAGE-1"}]}', 1), ('{"htmlOverlays":[{"id":"OTHER"}]}', 0)):
-            with mock.patch.object(explorer.webrev, "agtermctl") as m:
+            with mock.patch.object(overlook, "agtermctl") as m:
                 m.side_effect = lambda *a, tree=tree: subprocess.CompletedProcess(a, 0, tree if a[0] == "tree" else '{"result":{"windows":[]}}', "")
                 self.assertEqual(self.ask("close", method="POST")[0], 200)
                 deadline = time.time() + 3
@@ -461,11 +461,11 @@ class TestLifecycle(RepoCase):
         ctl.chmod(0o755)
 
     def start(self, folder: Path) -> subprocess.Popen:
-        env = {k: v for k, v in os.environ.items() if not k.startswith(("AGTERM", "AGT_", "WEBREV_"))}
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("AGTERM", "AGT_", "OVERLOOK_"))}
         env.update(AGTERMCTL=str(self.bin / "agtermctl"), AGT_SESSION_ID="S", AGT_SESSION_PWD=str(folder), AGT_PANE="scratch", AGT_SOCKET="/tmp/a b.sock",
                    TMPDIR=str(self.tmp))
-        run = f"import sys; sys.path.insert(0, sys.argv[1]); import explorer; explorer.POLL_SECONDS = {POLL}; sys.exit(explorer.main())"
-        proc = subprocess.Popen([sys.executable, "-c", run, str(SCRIPTS)], env=env, cwd="/", stderr=subprocess.DEVNULL)
+        run = f"import sys; sys.path.insert(0, {str(HOME)!r}); import overlook; overlook.POLL_SECONDS = {POLL}; sys.exit(overlook.main())"
+        proc = subprocess.Popen([sys.executable, "-c", run], env=env, cwd="/", stderr=subprocess.DEVNULL)
         self.addCleanup(proc.wait)
         self.addCleanup(proc.kill)
         return proc
@@ -485,9 +485,9 @@ class TestLifecycle(RepoCase):
         sub.mkdir()
         proc = self.start(sub)
         self.wait_for("tree --json")
-        self.assertRegex(self.log(), r"session overlay open --html \S+/webrev/explorer-[0-9a-f]{16}\.html --js --chromeless "
+        self.assertRegex(self.log(), r"session overlay open --html \S+/overlook/page-[0-9a-f]{16}\.html --js --chromeless "
                                      r"--size-percent 95 --target S --json --socket /tmp/a b\.sock")
-        page_files = list((self.tmp / "webrev").glob("explorer-*.html"))
+        page_files = list((self.tmp / "overlook").glob("page-*.html"))
         self.assertEqual(len(page_files), 1)
         # hidden, then moved out of the frontmost window: the page still exists, so the server must stay
         (self.bin / "page").write_text('{"htmlOverlays":[{"id":"PAGE-1","hidden":true}]}')
@@ -501,23 +501,23 @@ class TestLifecycle(RepoCase):
         self.assertFalse(page_files[0].exists())
 
     def test_stops_when_agterm_is_gone(self) -> None:
-        overlay = explorer.Overlay("S", "PAGE-1")
+        overlay = overlook.Overlay("S", "PAGE-1")
         down = subprocess.CompletedProcess([], 1, "", "cannot connect")
-        with mock.patch.object(explorer.webrev, "agtermctl", return_value=down) as m, mock.patch("time.sleep"):
+        with mock.patch.object(overlook, "agtermctl", return_value=down) as m, mock.patch("time.sleep"):
             overlay.wait_closed()
-        self.assertEqual(m.call_count, 2 * explorer.MAX_FAILED_POLLS)
+        self.assertEqual(m.call_count, 2 * overlook.MAX_FAILED_POLLS)
 
     def test_outside_a_repo_shows_a_message(self) -> None:
         for folder in (self.tmp, self.tmp / "missing"):
             self.assertEqual(self.start(folder).wait(10), 1)
-        self.assertEqual(self.log().count("session hud open Code explorer: not a Git repo --hide-after 4 --target S"), 2)
+        self.assertEqual(self.log().count("session hud open Overlook:not a Git repo --hide-after 4 --target S"), 2)
         self.assertNotIn("overlay open", self.log())
 
     def test_open_overlay_shows_a_message(self) -> None:
         (self.bin / "busy").touch()
         self.assertEqual(self.start(self.repo).wait(10), 1)
         # the HUD is refused while an overlay holds its slot, so the message falls back to a dialog
-        self.assertRegex(self.log(), r"ask Code explorer: close the open overlay first .* --button ok=OK --no-block --target S")
+        self.assertRegex(self.log(), r"ask Overlook:close the open overlay first .* --button ok=OK --no-block --target S")
 
 
 class TestGhostty(RepoCase):
@@ -528,7 +528,7 @@ class TestGhostty(RepoCase):
         for name, body in (("osascript", FAKE_OSASCRIPT), ("ghostty", FAKE_GHOSTTY)):
             (self.bin / name).write_text(body)
             (self.bin / name).chmod(0o755)
-        self.env = {k: v for k, v in os.environ.items() if not k.startswith(("AGTERM", "AGT_", "WEBREV_"))}
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith(("AGTERM", "AGT_", "OVERLOOK_"))}
         self.env.update(PATH=f"{self.bin}:{os.environ['PATH']}", GHOSTTY_BIN_DIR=str(self.bin), TERM_PROGRAM="ghostty", TMPDIR=str(self.tmp))
         self.addCleanup(self.close_window)
 
@@ -540,11 +540,11 @@ class TestGhostty(RepoCase):
             time.sleep(0.02)
 
     def pages(self) -> list:
-        return list((self.tmp / "webrev").glob("explorer-*.html"))
+        return list((self.tmp / "overlook").glob("page-*.html"))
 
     def start(self, folder: object = None, **env: str) -> tuple:
         # captured output is a pipe, so this also hangs if the window's process keeps the terminal
-        res = subprocess.run([sys.executable, str(SCRIPTS / "explorer.py")], cwd=folder or self.repo, env={**self.env, **env},
+        res = subprocess.run([sys.executable, str(HOME / "overlook.py")], cwd=folder or self.repo, env={**self.env, **env},
                              capture_output=True, text=True, timeout=10, check=False)
         return res.returncode, res.stdout + res.stderr
 
@@ -557,7 +557,7 @@ class TestGhostty(RepoCase):
         url = json.loads(page.read_text().split('"server": ')[1].split(",")[0].split("}")[0])
         with urllib.request.urlopen(url + "tree", timeout=5) as res:
             self.assertEqual(res.status, 200)
-        self.assertEqual(self.start(), (1, "explorer: Code explorer: already open for this terminal and repo\n"))
+        self.assertEqual(self.start(), (1, "Overlook:already open for this terminal and repo\n"))
         self.assertEqual(self.pages(), [page])
         self.close_window()
         # the lock goes with the process, a moment after the page file
@@ -568,10 +568,10 @@ class TestGhostty(RepoCase):
 
     @unittest.skipUnless(sys.platform == "darwin", "the window is for macOS")
     def test_errors_reach_the_terminal(self) -> None:
-        self.assertEqual(self.start(self.tmp), (1, "explorer: Code explorer: not a Git repo\n"))
-        self.assertEqual(self.start(WEBREV_BACKGROUND="red")[0], 1)
+        self.assertEqual(self.start(self.tmp), (1, "Overlook:not a Git repo\n"))
+        self.assertEqual(self.start(OVERLOOK_BACKGROUND="red")[0], 1)
         (self.bin / "broken").touch()
-        self.assertEqual(self.start(), (1, "explorer: Code explorer: no window server\n"))
+        self.assertEqual(self.start(), (1, "Overlook:no window server\n"))
         (self.bin / "denied").touch()
         code, out = self.start()
         self.assertEqual(code, 1)
@@ -585,7 +585,7 @@ class TestGhostty(RepoCase):
         self.assertFalse((self.bin / "log").exists())
 
     def test_types_into_the_terminal_it_came_from(self) -> None:
-        window = explorer.Window("T-1")
+        window = overlook.Window("T-1")
         with mock.patch.dict(os.environ, self.env):
             window.type_line('a "quoted" line')
             log = (self.bin / "log").read_text()
@@ -597,9 +597,85 @@ class TestGhostty(RepoCase):
 
     def test_colors_are_the_defaults_with_the_changes_on_top(self) -> None:
         with mock.patch.dict(os.environ, self.env):
-            self.assertEqual(explorer.ghostty_colors(), {"background": "#15191E", "foreground": "#ffffff", "color-0": "#1d1f21", "color-4": "#aabbcc"})
+            self.assertEqual(overlook.ghostty_colors(), {"background": "#15191E", "foreground": "#ffffff", "color-0": "#1d1f21", "color-4": "#aabbcc"})
         with mock.patch.dict(os.environ, {"GHOSTTY_BIN_DIR": "/nowhere"}):
-            self.assertEqual(explorer.ghostty_colors(), {})
+            self.assertEqual(overlook.ghostty_colors(), {})
+
+
+class TestInstall(unittest.TestCase):
+    """The command as it is installed: a link to the script in a clone."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(os.path.realpath(tmp.name))
+        self.remote = self.tmp / "remote"
+        self.remote.mkdir()
+        self.git(self.remote, "init", "-q", "-b", "main")
+        shutil.copy(HOME / "overlook.py", self.remote)
+        shutil.copytree(HOME / "assets", self.remote / "assets")
+        self.git(self.remote, "add", ".")
+        self.release("v1.9.0")
+        self.clone = self.tmp / "clone"
+        self.git(self.tmp, "clone", "-q", str(self.remote), str(self.clone))
+        self.command = self.tmp / "bin" / "overlook"
+        self.command.parent.mkdir()
+        self.command.symlink_to(self.clone / "overlook.py")
+
+    def git(self, folder: Path, *args: str) -> str:
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", *args],
+                              cwd=folder, capture_output=True, text=True, check=True).stdout.strip()
+
+    def release(self, tag: str) -> None:
+        self.git(self.remote, "commit", "-q", "--allow-empty", "-m", tag)
+        self.git(self.remote, "tag", tag)
+
+    def run_command(self, *args: str, **env: str) -> tuple:
+        base = {k: v for k, v in os.environ.items() if not k.startswith(("AGTERM", "AGT_", "OVERLOOK_", "TERM_PROGRAM"))}
+        res = subprocess.run([str(self.command), *args], cwd="/", env={**base, "TMPDIR": str(self.tmp), **env},
+                             capture_output=True, text=True, timeout=20, check=False)
+        return res.returncode, res.stdout + res.stderr
+
+    def test_link_finds_its_assets(self) -> None:
+        ctl = self.tmp / "agtermctl"
+        ctl.write_text(FAKE_AGTERMCTL)
+        ctl.chmod(0o755)
+        # the page is built from the assets before the overlay is refused
+        (self.tmp / "busy").touch()
+        code, out = self.run_command(AGTERMCTL=str(ctl), AGTERM_SESSION_ID="S", AGT_SESSION_PWD=str(self.clone))
+        self.assertEqual(code, 1)
+        self.assertIn("close the open overlay first", out)
+
+    def test_updates_to_the_newest_release(self) -> None:
+        self.assertEqual(self.run_command("update"), (0, "Overlook: v1.9.0 is the newest release\n"))
+        self.release("v1.10.0")
+        self.release("v2.0.0-beta")
+        self.assertEqual(self.run_command("update"), (0, "Overlook: updated from v1.9.0 to v1.10.0\n"))
+        self.assertEqual(self.git(self.clone, "describe", "--tags"), "v1.10.0")
+        self.release("v1.11.0")
+        self.assertEqual(self.run_command("update"), (0, "Overlook: updated from v1.10.0 to v1.11.0\n"))
+
+    def test_update_leaves_own_changes_alone(self) -> None:
+        self.release("v1.10.0")
+        with (self.clone / "overlook.py").open("a") as f:
+            f.write("# mine\n")
+        for _ in ("uncommitted", "committed"):
+            code, out = self.run_command("update")
+            self.assertEqual(code, 1)
+            self.assertIn("changes of its own", out)
+            self.git(self.clone, "commit", "-q", "-a", "--allow-empty", "-m", "mine")
+        self.assertTrue((self.clone / "overlook.py").read_text().endswith("# mine\n"))
+
+    def test_update_says_why_it_failed(self) -> None:
+        self.git(self.clone, "remote", "set-url", "origin", str(self.tmp / "gone"))
+        code, out = self.run_command("update")
+        self.assertEqual(code, 1)
+        self.assertIn("not updated", out)
+
+    def test_unknown_arguments_show_the_usage(self) -> None:
+        code, out = self.run_command("upgrade")
+        self.assertEqual(code, 2)
+        self.assertIn("overlook update", out)
 
 
 if __name__ == "__main__":
