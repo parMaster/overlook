@@ -6,6 +6,9 @@
 - Code in other languages has VS Code's colors too. Code no longer follows the terminal's theme; the rest of the page does.
 - A tab in code is 4 columns wide instead of 8, and lines of code are a little further apart.
 - Long lines of code no longer wrap at first; `w` turns wrapping on.
+- Images are shown, with their size, instead of a "Binary file" message. A diff shows a changed image before and after.
+- Markdown shows the images of the repo that it links to.
+- An SVG opens as a picture, and `s` switches to its source.
 
 ## 1.1.0 - 2026-12-24
 

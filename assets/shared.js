@@ -123,7 +123,14 @@ const shared = (() => {
       tk[i].hidden ? '<span class="tp"' + self.renderAttrs(tk[i]) + '>' : self.renderToken(tk, i, opts);
     r.paragraph_close = (tk, i, opts, env, self) => (tk[i].hidden ? '</span>' : self.renderToken(tk, i, opts));
     r.fence = (tk, i) => codeHTML(tk[i].content, tk[i].map[0] + 2, tk[i].info.trim().split(/\s+/)[0]);
-    r.code_block = (tk, i) => codeHTML(tk[i].content, tk[i].map[0] + 1, '');
+    // an image of the repo is not beside the page, so its address waits in data-src until the page has asked for it
+    const image = r.image;
+    r.image = (tk, i, opts, env, self) => {
+      const src = tk[i].attrs.find(([name]) => name === 'src');
+      if (!/^[a-z][a-z0-9+.-]*:|^\/\//i.test(src[1])) src[0] = 'data-src';
+      return image(tk, i, opts, env, self);
+    };
+    r.code_block =(tk, i) => codeHTML(tk[i].content, tk[i].map[0] + 1, '');
     return front + md.renderer.render(tokens, md.options, {});
   };
 

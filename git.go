@@ -2,11 +2,13 @@ package main
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,6 +21,7 @@ import (
 
 const (
 	maxBytes   = 1024 * 1024
+	imageBytes = 20 * 1024 * 1024
 	sniffBytes = 8000
 	// a folder like node_modules can hold any number of files, and the page searches the whole list on every key
 	ignoredBytes = 4 * 1024 * 1024
@@ -273,10 +276,17 @@ func ignoredFiles(root string, limit int) (ignoredReply, error) {
 	return ignoredReply{names(out), more}, nil
 }
 
-// fileReply holds the text of a file worth showing, or a message saying why it is not shown.
+// picture is an image as a data: address, the only kind of local image that the page's policy allows.
+type picture struct {
+	Src  string `json:"src"`
+	Size string `json:"size"`
+}
+
+// fileReply holds the text of a file worth showing, an image, or a message saying why it is not shown.
 type fileReply struct {
-	Text    *string `json:"text,omitempty"`
-	Message string  `json:"message,omitempty"`
+	Text    *string  `json:"text,omitempty"`
+	Image   *picture `json:"image,omitempty"`
+	Message string   `json:"message,omitempty"`
 }
 
 func fileText(root, path string) (fileReply, error) {
@@ -304,13 +314,101 @@ func fileText(root, path string) (fileReply, error) {
 		return unreadable(err), nil
 	}
 	if bytes.IndexByte(data[:min(len(data), sniffBytes)], 0) >= 0 {
-		return fileReply{Message: fmt.Sprintf("Binary file, %s bytes.", commas(info.Size()))}, nil
+		if imageType(data) != "" {
+			rest, err := io.ReadAll(io.LimitReader(f, imageBytes))
+			if err != nil {
+				return unreadable(err), nil
+			}
+			data = append(data, rest...)
+		}
+		return binary(data, info.Size()), nil
 	}
 	if len(data) > maxBytes {
 		return fileReply{Message: fmt.Sprintf("Too large to show: %s bytes, and the limit is %s.", commas(info.Size()), commas(maxBytes))}, nil
 	}
 	shown := text(data)
 	return fileReply{Text: &shown}, nil
+}
+
+// imageType returns the type of an image, or "" for other data; the content tells it, since a name can be wrong.
+func imageType(data []byte) string {
+	if kind := http.DetectContentType(data); strings.HasPrefix(kind, "image/") {
+		return kind
+	}
+	return ""
+}
+
+// binary returns the image in data, or a message when it is none; size is the full size, which data may fall short of.
+func binary(data []byte, size int64) fileReply {
+	shown := commas(size) + " bytes"
+	kind := imageType(data)
+	if kind == "" {
+		return fileReply{Message: "Binary file, " + shown + "."}
+	}
+	if len(data) > imageBytes {
+		return fileReply{Message: fmt.Sprintf("This image is too large to show: %s, and the limit is %s.", shown, commas(imageBytes))}
+	}
+	return fileReply{Image: &picture{"data:" + kind + ";base64," + base64.StdEncoding.EncodeToString(data), shown}}
+}
+
+// blob returns a binary file as git holds it under the first of names that exists, or nil.
+func blob(root string, names ...string) (*fileReply, error) {
+	for _, name := range names {
+		code, out, err := git(root, 0, "cat-file", "-s", name)
+		if err != nil {
+			return nil, err
+		}
+		if code != 0 {
+			continue
+		}
+		_, data, err := git(root, imageBytes, "cat-file", "blob", name)
+		if err != nil {
+			return nil, err
+		}
+		reply := binary(data, int64(number(strings.TrimSpace(string(out)))))
+		return &reply, nil
+	}
+	return nil, nil
+}
+
+// images returns both sides of a changed image, nil for a side that doesn't exist; both are nil when neither is an image.
+func images(root, path, old, group string) (before, after *fileReply, err error) {
+	// during a conflict the index holds "ours" as stage 2 and no stage 0
+	index := []string{":0:" + path, ":2:" + path}
+	if group == "staged" {
+		if old == "" {
+			old = path
+		}
+		if before, err = blob(root, "HEAD:"+old); err != nil {
+			return nil, nil, err
+		}
+		if after, err = blob(root, index...); err != nil {
+			return nil, nil, err
+		}
+	} else {
+		if old != "" {
+			index = []string{":0:" + old}
+		}
+		if before, err = blob(root, index...); err != nil {
+			return nil, nil, err
+		}
+		full, err := resolve(root, path)
+		if err != nil {
+			return nil, nil, err
+		}
+		if _, err := os.Stat(full); err == nil {
+			disk, err := fileText(root, path)
+			if err != nil {
+				return nil, nil, err
+			}
+			after = &disk
+		}
+	}
+	isImage := func(side *fileReply) bool { return side != nil && side.Image != nil }
+	if !isImage(before) && !isImage(after) {
+		return nil, nil, nil
+	}
+	return before, after, nil
 }
 
 func unreadable(err error) fileReply {
@@ -350,12 +448,18 @@ type hunk struct {
 	Rows   []row  `json:"rows"`
 }
 
-// diffReply holds a diff, or a message saying why there is none; omitzero leaves out a nil list but keeps an empty one.
+// diffReply holds a diff, an untracked image, or a message saying why there is no diff. A changed image has its two
+// sides in Before and After. omitzero leaves out a nil list but keeps an empty one.
 type diffReply struct {
-	Notes   []string `json:"notes,omitzero"`
-	Hunks   []hunk   `json:"hunks,omitzero"`
-	Message string   `json:"message,omitempty"`
+	Notes   []string   `json:"notes,omitzero"`
+	Hunks   []hunk     `json:"hunks,omitzero"`
+	Image   *picture   `json:"image,omitempty"`
+	Before  *fileReply `json:"before,omitempty"`
+	After   *fileReply `json:"after,omitempty"`
+	Message string     `json:"message,omitempty"`
 }
+
+const binaryNote = "Binary file, no text to compare."
 
 // parseDiff returns the header notes and the hunks of a unified diff.
 func parseDiff(diff string) ([]string, []hunk) {
@@ -401,7 +505,7 @@ func parseDiff(diff string) ([]string, []hunk) {
 		case slices.ContainsFunc(diffNotes, isNote):
 			notes = append(notes, strings.TrimLeft(line, "* "))
 		case strings.HasPrefix(line, "Binary files "):
-			notes = append(notes, "Binary file, no text to compare.")
+			notes = append(notes, binaryNote)
 		}
 	}
 	return notes, hunks
@@ -429,7 +533,7 @@ func diff(root, path, old, group string) (diffReply, error) {
 	if group == "untracked" {
 		shown, err := fileText(root, path)
 		if err != nil || shown.Text == nil {
-			return diffReply{Message: shown.Message}, err
+			return diffReply{Image: shown.Image, Message: shown.Message}, err
 		}
 		reply := diffReply{Notes: []string{"untracked file"}, Hunks: []hunk{}}
 		if *shown.Text == "" {
@@ -469,5 +573,14 @@ func diff(root, path, old, group string) (diffReply, error) {
 	if len(notes) == 0 && len(hunks) == 0 {
 		return diffReply{Message: "No changes here any more."}, nil
 	}
-	return diffReply{Notes: notes, Hunks: hunks}, nil
+	reply := diffReply{Notes: notes, Hunks: hunks}
+	if at := slices.Index(notes, binaryNote); at >= 0 {
+		if reply.Before, reply.After, err = images(root, path, old, group); err != nil {
+			return diffReply{}, err
+		}
+		if reply.Before != nil || reply.After != nil {
+			reply.Notes = slices.Delete(notes, at, at+1)
+		}
+	}
+	return reply, nil
 }

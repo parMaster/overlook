@@ -83,6 +83,16 @@ tr.slot .free { width: 0; }
 .note .at { color: var(--bad); font-size: 13px; }
 .what { padding: 0 16px 8px; color: var(--muted); font-size: 14px; }
 .msg { padding: 32px; color: var(--muted); }
+/* an image has no lines, so it has no rail for their numbers */
+#sheet:has(.pic) { --rail: 0px; }
+#sheet:has(.pic)::before { display: none; }
+.pics { padding: 16px 24px; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: 24px; }
+#doc:has(.pic) .what { padding: 8px 24px 0; }
+.pic .side { margin-bottom: 8px; font-size: 14px; }
+/* the whole image fits the pane; the checks show through where it is transparent */
+#doc .pic img { display: block; max-height: calc(100vh - 150px);
+  background: repeating-conic-gradient(color-mix(in srgb, var(--fg) 14%, var(--page)) 0 25%, var(--page) 0 50%) 0 0 / 16px 16px; }
+.pic .cap { margin-top: 10px; color: var(--muted); font-size: 14px; }
 .toc-panel { width: min(760px, 90vw); font-size: 16px; }
 .toc-q { font-size: 14px; }
 </style>
@@ -363,9 +373,49 @@ tr.slot .free { width: 0; }
     if (at < 0) at = blocks.findIndex((b) => Number(b.dataset.ls) >= line);
     setCur(at < 0 ? blocks.length - 1 : at, 'center');
   };
+  const isSVG = (path) => /\.svg$/i.test(path);
+  // an SVG comes as text; as the source of an <img> it can neither run scripts nor load anything
+  const imageOf = (path, reply) => reply.image || (isSVG(path) && reply.text !== undefined
+    ? {src: 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(reply.text), size: new Blob([reply.text]).size.toLocaleString('en-US') + ' bytes'} : null);
+  const pictureEl = ({image, message}, title) => {
+    const el = document.createElement('div');
+    el.className = 'pic';
+    el.innerHTML = (title ? '<div class="side">' + title + '</div>' : '') + (image ? '<img alt="">' : '') + '<div class="cap">' + esc(image ? image.size : message || '') + '</div>';
+    if (!image) return el;
+    const img = el.querySelector('img');
+    const cap = el.querySelector('.cap');
+    img.onload = () => { cap.textContent = img.naturalWidth + ' × ' + img.naturalHeight + ', ' + image.size; };
+    img.onerror = () => { img.remove(); cap.textContent = 'This image cannot be shown, ' + image.size + '.'; };
+    img.src = image.src;
+    return el;
+  };
+  const drawPictures = (...els) => {
+    const box = document.createElement('div');
+    box.className = 'pics';
+    box.append(...els);
+    doc.replaceChildren(box);
+  };
+  const drawImageDiff = ({before, after, notes: about}) => {
+    drawPictures(...[before && pictureEl(before, after ? 'Before' : 'Deleted'), after && pictureEl(after, before ? 'After' : 'Added')].filter(Boolean));
+    if (about.length) doc.insertAdjacentHTML('afterbegin', '<div class="what">' + about.map(esc).join(' · ') + '</div>');
+  };
+  // where a link or an image of the open file leads in the repo
+  const repoPath = (href) => decodeURIComponent(new URL(href, 'http://repo/' + dirOf(view.path).split('/').map(encodeURIComponent).join('/')).pathname.slice(1));
+  // fills in the repo's images of rendered markdown; one that can't be shown keeps its alt text
+  const loadImages = () => Promise.all(Array.from(doc.querySelectorAll('img[data-src]'), async (img) => {
+    try {
+      const path = repoPath(img.dataset.src);
+      const image = imageOf(path, await ask('file', {path}));
+      if (!image || img.src === image.src) return;
+      img.src = image.src;
+      await img.decode();
+    } catch { /* a bad address or a broken image */ }
+  }));
   const draw = (reply) => {
     doc.className = 'flat';
     if (reply.message !== undefined) doc.innerHTML = '<div class="msg">' + esc(reply.message) + '</div>';
+    else if (reply.before || reply.after) drawImageDiff(reply);
+    else if (!view.source && imageOf(view.path, reply)) drawPictures(pictureEl({image: imageOf(view.path, reply)}));
     else if (reply.hunks) doc.innerHTML = diffHTML(reply);
     else if (isMarkdown(view.path) && !view.source) { doc.className = ''; doc.innerHTML = renderMarkdown(reply.text); }
     else doc.innerHTML = codeHTML(reply.text, 1, reply.text.length > HIGHLIGHT_LIMIT ? '' : langOf(view.path));
@@ -434,6 +484,8 @@ tr.slot .free { width: 0; }
   const load = (v) => (v.group ? ask('diff', {path: v.path, old: v.old || '', group: v.group}) : ask('file', {path: v.path}));
   const show = async (next) => {
     if (editing && !isIn(editing.note, next)) commit();
+    // only the source of an SVG has lines to go to
+    if (next.line && isSVG(next.path)) next = {...next, source: true};
     view = next;
     const reply = await load(next);
     // a slower answer must not replace a file opened after it
@@ -448,6 +500,9 @@ tr.slot .free { width: 0; }
     placeNotes();
     main.scrollTo(0, 0);
     if (next.line) goLine(next.line); else setCur(0, '');
+    const goal = blocks[cur];
+    // the images above the line push it away once they load
+    loadImages().then(() => { if (next.line && goal && blocks[cur] === goal) goal.scrollIntoView({block: 'center'}); });
     searchAgain();
     for (const el of side.querySelectorAll('.row')) el.classList.toggle('shown', isShown(rows[el.dataset.i]));
     // d changes what is shown without a move in the sidebar, so the selection follows it
@@ -655,6 +710,8 @@ tr.slot .free { width: 0; }
       setCur(line, '');
       searchAgain();
     }
+    // an image can change while the markdown around it stays the same
+    loadImages();
     placeNotes();
     main.scrollTop = at;
   };
@@ -871,8 +928,8 @@ tr.slot .free { width: 0; }
     drawSide();
   };
   const toggleSource = () => {
-    if (!view || view.group || !isMarkdown(view.path)) { showError('only a markdown file has a source view'); return; }
-    open({path: view.path, source: !view.source, line: blocks[cur] ? Number(blocks[cur].dataset.ls) : 0});
+    if (!view || view.group || !isMarkdown(view.path) && !isSVG(view.path)) { showError('only a markdown or SVG file has a source view'); return; }
+    open({path: view.path, source: !view.source, line: blocks[cur] && isMarkdown(view.path) ? Number(blocks[cur].dataset.ls) : 0});
   };
   const KEYS = {
     ArrowDown: () => move(1), ArrowUp: () => move(-1), ArrowLeft: left, ArrowRight: right, Enter: () => { if (pane === 'side') openRow(rows[sel]); else noteLine(); },
@@ -946,7 +1003,7 @@ tr.slot .free { width: 0; }
       if (at >= 0) setCur(at, 'start');
       return;
     }
-    openFile(decodeURIComponent(new URL(href, 'http://repo/' + dirOf(view.path).split('/').map(encodeURIComponent).join('/')).pathname.slice(1)));
+    openFile(repoPath(href));
   });
   $('files-tab').addEventListener('click', () => setTab('files'));
   $('changes-tab').addEventListener('click', () => setTab('changes'));

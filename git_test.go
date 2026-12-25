@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"os"
@@ -209,6 +210,51 @@ func TestHugeAndBinaryFilesGiveAMessage(t *testing.T) {
 	contains(t, r.diff("big.txt", "", "untracked").Message, "Too large")
 	contains(t, r.file("pic.png").Message, "Binary file, 6 bytes")
 	contains(t, r.file(".").Message, "folder")
+}
+
+func TestImagesAreShown(t *testing.T) {
+	r := newRepo(t)
+	png := "\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
+	// the content decides, not the name
+	r.write("pic.txt", png)
+	want := &picture{"data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==", "16 bytes"}
+	equal(t, r.file("pic.txt"), fileReply{Image: want})
+	equal(t, r.diff("pic.txt", "", "untracked"), diffReply{Image: want})
+
+	// larger than any text that is shown
+	big := png + strings.Repeat("\x00", 2*maxBytes)
+	r.write("big.png", big)
+	data, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(r.file("big.png").Image.Src, "data:image/png;base64,"))
+	check(t, err)
+	equal(t, string(data) == big, true)
+	r.write("huge.png", png+strings.Repeat("\x00", imageBytes))
+	contains(t, r.file("huge.png").Message, "too large")
+}
+
+func TestDiffOfAnImageHasBothSides(t *testing.T) {
+	r := newRepo(t)
+	image := func(end string) string { return "\x89PNG\r\n\x1a\n\x00\x00" + end }
+	side := func(end string) *fileReply {
+		reply := binary([]byte(image(end)), int64(len(image(end))))
+		return &reply
+	}
+	r.commit("pic.png", image("1"), "gone.png", image("1"), "data.bin", "\x00a")
+	r.write("pic.png", image("2"))
+	r.write("new.png", image("1"))
+	r.write("data.bin", "\x00b")
+	r.git("add", "-A")
+	r.write("pic.png", image("3"))
+	check(t, os.Remove(filepath.Join(r.root, "gone.png")))
+
+	equal(t, r.diff("pic.png", "", "staged"), diffReply{Notes: []string{}, Hunks: []hunk{}, Before: side("1"), After: side("2")})
+	equal(t, r.diff("pic.png", "", "unstaged"), diffReply{Notes: []string{}, Hunks: []hunk{}, Before: side("2"), After: side("3")})
+	added := r.diff("new.png", "", "staged")
+	equal(t, added.Before == nil, true)
+	equal(t, added.After, side("1"))
+	gone := r.diff("gone.png", "", "unstaged")
+	equal(t, gone.Before, side("1"))
+	equal(t, gone.After == nil, true)
+	equal(t, r.diff("data.bin", "", "staged"), diffReply{Notes: []string{binaryNote}, Hunks: []hunk{}})
 }
 
 func TestBrowsingLeavesTheIndexAlone(t *testing.T) {
