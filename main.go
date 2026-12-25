@@ -33,6 +33,7 @@ var assets embed.FS
 var inlined = map[string]string{
 	"/*__OVERLOOK_MARKDOWN_IT__*/": "markdown-it-14.1.0.min.js",
 	"/*__OVERLOOK_HIGHLIGHT__*/":   "highlight-11.11.1.min.js",
+	"/*__OVERLOOK_SHIKI__*/":       "shiki-go-4.8.2.min.js",
 	"/*__OVERLOOK_SHARED_CSS__*/":  "shared.css",
 	"/*__OVERLOOK_SHARED_JS__*/":   "shared.js",
 }

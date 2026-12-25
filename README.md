@@ -2,6 +2,8 @@
 
 Browse a Git repo beside your terminal agent, and leave review notes on its files and diffs. One key opens the repo over your [agterm](https://github.com/umputun/agterm) session, or in a window of its own in [Ghostty](https://ghostty.org) on macOS. Submitted notes go back to the agent in the pane you came from.
 
+![Overlook shows the file tree on the left and a Go file on the right, with a review note under one line](docs/screenshot.png)
+
 Needs agterm 0.48+ or Ghostty 1.3+, `git`, and Go 1.25+ to install it.
 
 ## Install
@@ -19,8 +21,6 @@ Without a clone, this line both installs and updates:
 ```
 go install github.com/parMaster/overlook@latest
 ```
-
-If you have the Python version, 1.0.0, remove it: `rm -rf ~/.local/bin/overlook ~/.local/share/overlook`. Then change the path in your agterm key. Unsent notes are kept.
 
 ### Key in agterm
 
@@ -62,7 +62,7 @@ The key types into whatever has the focus, so don't press it in vim or with a ha
 | `d` | step through the file, its unstaged diff and its staged diff |
 | `s` | markdown: rendered or source |
 | `i` | show or hide ignored files |
-| `w` | wrap long lines or not |
+| `w` | wrap long lines of code or not; off at first |
 | `g` / `G`, `PgUp` / `PgDn` | top / bottom, page up / down |
 | `a` or `Enter`, in the file | write or edit a note on the current line |
 | `f` | note on the whole file |
@@ -73,7 +73,7 @@ The key types into whatever has the focus, so don't press it in vim or with a ha
 | `r` | refresh |
 | `q` | close and keep the notes |
 
-The page uses the terminal's theme. To choose your own colors, set `OVERLOOK_BACKGROUND` and `OVERLOOK_FOREGROUND` to `#rrggbb` values in `~/.zshenv`. If Ghostty has a separate light and dark theme, the page always takes the light one, and these two change that.
+The page uses the terminal's theme. To choose your own colors, set `OVERLOOK_BACKGROUND` and `OVERLOOK_FOREGROUND` to `#rrggbb` values in `~/.zshenv`. If Ghostty has a separate light and dark theme, the page always takes the light one, and these two change that. Code has the colors of VS Code instead, Dark+ or Light+ to suit the background.
 
 ## How it works
 
@@ -90,8 +90,12 @@ In Ghostty the window is a script that macOS's `osascript` runs. The command ret
 
 `make install` installs what is in the clone, and `go run .` tries it without installing. Tests: `go test ./...`. CI runs on Linux and skips the tests of the Ghostty window, so run them on a Mac before a release.
 
+Go is highlighted by a bundle of [Shiki](https://shiki.style) with VS Code's Go grammar. `make shiki` builds it again from `tools/shiki`, which needs Node; the result is committed, so nothing else does.
+
+`make screenshot` draws the picture at the top again, after a change in how the page looks. It needs macOS, Chrome and the JetBrains Mono font.
+
 To release, add a section to `CHANGELOG.md`, push, and push a `vX.Y.Z` tag once CI is green. `make update` picks up the tag and ignores untagged commits.
 
 ## License
 
-MIT. Bundled: [markdown-it](https://github.com/markdown-it/markdown-it) (MIT), [highlight.js](https://github.com/highlightjs/highlight.js) (BSD-3-Clause), and the file icons of VS Code's default theme, [Seti](https://github.com/jesseweed/seti-ui) (MIT). Their licenses are in `assets/`.
+MIT. Bundled: [markdown-it](https://github.com/markdown-it/markdown-it) (MIT), [highlight.js](https://github.com/highlightjs/highlight.js) (BSD-3-Clause), [Shiki](https://github.com/shikijs/shiki) with VS Code's Go grammar and default themes (MIT), and the file icons of VS Code's default theme, [Seti](https://github.com/jesseweed/seti-ui) (MIT). Their licenses are in `assets/`.

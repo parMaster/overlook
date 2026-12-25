@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Go code looks as it does in VS Code: the same grammar, the same colors, and bracket pairs colored by depth.
+- Code in other languages has VS Code's colors too. Code no longer follows the terminal's theme; the rest of the page does.
+- A tab in code is 4 columns wide instead of 8, and lines of code are a little further apart.
+- Long lines of code no longer wrap at first; `w` turns wrapping on.
+
 ## 1.1.0 - 2026-12-24
 
 - Overlook is a Go program now, one binary that needs no Python. The page, its keys and your unsent notes stay the same.

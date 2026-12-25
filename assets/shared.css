@@ -24,6 +24,15 @@
   --chg: var(--agterm-color-2, #5fb36a);
   --mono: "JetBrainsMono Nerd Font Mono", "JetBrains Mono", ui-monospace, Menlo, monospace;
   --rail: 64px;
+  /* code has the colors of VS Code's Dark+ and Light+, whatever the terminal's theme is */
+  --c-text: #d4d4d4; --c-keyword: #569cd6; --c-control: #c586c0; --c-string: #ce9178; --c-regexp: #d16969;
+  --c-number: #b5cea8; --c-variable: #9cdcfe; --c-function: #dcdcaa; --c-type: #4ec9b0; --c-selector: #d7ba7d;
+  --c-comment: #6a9955; --br0: #ffd700; --br1: #da70d6; --br2: #179fff;
+}
+:root.light-page {
+  --c-text: #000000; --c-keyword: #0000ff; --c-control: #af00db; --c-string: #a31515; --c-regexp: #811f3f;
+  --c-number: #098658; --c-variable: #001080; --c-function: #795e26; --c-type: #267f99; --c-selector: #800000;
+  --c-comment: #008000; --br0: #0431fa; --br1: #319331; --br2: #7b3814;
 }
 * { box-sizing: border-box; }
 html { scroll-padding-top: 44px; scroll-padding-bottom: 24px; }
@@ -98,15 +107,23 @@ html:not([data-style="terminal"]) #doc { font-size: 16px; font-weight: 500; line
   border: solid var(--bg); border-width: 0 2px 2px 0; transform: rotate(45deg); }
 span.tp { display: block; }
 
-#doc pre.code { font-size: 14px; line-height: 1.35; background: var(--tint); border-radius: 4px; padding: 6px 0; overflow-x: auto; }
-pre.code .cl { padding: 0 12px; white-space: pre-wrap; overflow-wrap: anywhere; min-height: 1.35em; }
-pre.code .hljs-keyword, pre.code .hljs-selector-tag, pre.code .hljs-doctag { color: var(--agterm-color-5, #b67ad8); }
-pre.code .hljs-string, pre.code .hljs-regexp, pre.code .hljs-addition, pre.code .hljs-symbol { color: var(--agterm-color-2, #5fb36a); }
-pre.code .hljs-number, pre.code .hljs-literal, pre.code .hljs-attr, pre.code .hljs-attribute, pre.code .hljs-property, pre.code .hljs-variable, pre.code .hljs-template-variable { color: var(--agterm-color-6, #3fb5c0); }
-pre.code .hljs-title, pre.code .hljs-section, pre.code .hljs-built_in { color: var(--agterm-color-4, #3d7fd9); }
-pre.code .hljs-type, pre.code .hljs-title.class_ { color: var(--agterm-color-11, #d9b45a); }
-pre.code .hljs-comment, pre.code .hljs-quote, pre.code .hljs-meta { color: var(--muted); font-style: italic; }
-pre.code .hljs-deletion { color: var(--bad); }
+#doc pre.code { font-size: 14px; line-height: 1.5; background: var(--tint); border-radius: 4px; padding: 6px 0; overflow-x: auto; tab-size: 4; }
+pre.code .cl { padding: 0 12px; white-space: pre-wrap; overflow-wrap: anywhere; min-height: 1.5em; }
+#doc pre.code[data-lang] { color: var(--c-text); }
+pre.code .hljs-keyword, pre.code .hljs-literal, pre.code .hljs-name, pre.code .hljs-section, pre.code .hljs-doctag { color: var(--c-keyword); }
+pre.code .hljs-meta { color: var(--c-control); }
+pre.code .hljs-string, pre.code .hljs-deletion { color: var(--c-string); }
+pre.code .hljs-regexp { color: var(--c-regexp); }
+pre.code .hljs-number, pre.code .hljs-symbol, pre.code .hljs-addition { color: var(--c-number); }
+pre.code .hljs-attr, pre.code .hljs-attribute, pre.code .hljs-property, pre.code .hljs-variable, pre.code .hljs-template-variable, pre.code .hljs-params { color: var(--c-variable); }
+pre.code .hljs-title, pre.code .hljs-built_in { color: var(--c-function); }
+pre.code .hljs-type, pre.code .hljs-title.class_ { color: var(--c-type); }
+pre.code .hljs-selector-tag, pre.code .hljs-selector-class, pre.code .hljs-selector-id, pre.code .hljs-selector-attr, pre.code .hljs-selector-pseudo { color: var(--c-selector); }
+pre.code .hljs-comment, pre.code .hljs-quote { color: var(--c-comment); }
+pre.code .hljs-subst { color: var(--c-text); }
+.br0 { color: var(--br0); }
+.br1 { color: var(--br1); }
+.br2 { color: var(--br2); }
 pre.code .hljs-emphasis { font-style: italic; }
 pre.code .hljs-strong { font-weight: 700; }
 

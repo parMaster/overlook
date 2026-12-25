@@ -26,12 +26,39 @@ const shared = (() => {
       document.documentElement.style.setProperty('--hairline', hex(mix(page, fg, 0.1)));
       document.documentElement.style.setProperty('--bar', hex(mix(page, fg, 0.06)));
     })();
+    // code and icon colors come in two sets, and the page's background, not the system's look, tells which one is readable
+    const c = document.createElement('canvas').getContext('2d');
+    c.fillStyle = getComputedStyle(document.body).backgroundColor;
+    c.fillRect(0, 0, 1, 1);
+    const [r, g, b] = c.getImageData(0, 0, 1, 1).data;
+    document.documentElement.classList.toggle('light-page', r * 0.299 + g * 0.587 + b * 0.114 > 140);
   };
+  const isLight = () => document.documentElement.classList.contains('light-page');
 
   const esc = (s) => s.replace(/[&<>"']/g, (c) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 
+  // Go gets VS Code's own grammar, and its bracket pairs are colored by depth as VS Code does
+  const CLOSES = {')': '(', ']': '[', '}': '{'};
+  const goLines = (content) => {
+    const plain = isLight() ? '#000000' : '#D4D4D4';
+    const open = [];
+    const bracket = (c) => {
+      if (!CLOSES[c]) open.push(c);
+      // a diff can start inside a block, so a bracket may close one that is not shown
+      else if (open[open.length - 1] === CLOSES[c]) open.pop();
+      else return c;
+      return '<span class="br' + (CLOSES[c] ? open.length : open.length - 1) % 3 + '">' + c + '</span>';
+    };
+    return goTokens(content, isLight()).map((line) => line.map((t) => {
+      // a bracket in a string or a comment has the color of that string or comment
+      if (t.color.toUpperCase() === plain) return esc(t.content).replace(/[()[\]{}]/g, bracket);
+      return '<span style="color:' + t.color + '">' + esc(t.content) + '</span>';
+    }).join(''));
+  };
+
   // highlight spans can cross source lines; annotation rows must remain independently valid html
   const highlightLines = (content, lang) => {
+    if (/^go(lang)?$/i.test(lang)) return goLines(content);
     if (!lang || !window.hljs || !hljs.getLanguage(lang)) return content.split('\n').map(esc);
     const html = hljs.highlight(content, {language: lang, ignoreIllegals: true}).value;
     const lines = [];
@@ -203,5 +230,5 @@ const shared = (() => {
     return {queryOf, modelOf, matches, snippet, paint};
   })();
 
-  return {applyTheme, esc, highlightLines, codeHTML, renderMarkdown, fuzzy, textSearch};
+  return {applyTheme, isLight, esc, highlightLines, codeHTML, renderMarkdown, fuzzy, textSearch};
 })();

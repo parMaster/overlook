@@ -54,7 +54,6 @@ html:not([data-style="terminal"]) #doc { font-size: 17px; }
 #doc h1[data-ls]::before { margin-top: 8px; }
 #doc h2[data-ls]::before { margin-top: 6px; }
 #doc hr[data-ls]::before { margin-top: -8px; }
-#doc .cl[data-ls]::before { margin-top: 3px; }
 #doc.flat { padding: 8px 0 24px; }
 #doc.flat pre.code { margin: 0; padding: 0; border-radius: 0; background: none; overflow: visible; }
 #doc.flat .cl { padding: 0 16px 0 calc(var(--rail) + 14px); }
@@ -64,7 +63,7 @@ html:not([data-style="terminal"]) #doc { font-size: 17px; }
 #sheet:has(.diff) { --rail: 104px; }
 #doc .diff .cl[data-ls]::before { content: attr(data-old); width: 44px; }
 #doc .diff .cl[data-ls]::after {
-  content: attr(data-new); position: absolute; top: 0; left: 48px; width: 44px; margin-top: 3px; text-align: right;
+  content: attr(data-new); position: absolute; top: 0; left: 48px; width: 44px; margin-top: 4px; text-align: right;
   font: 13px/16px var(--mono); color: var(--faint);
 }
 #doc.flat .diff .cl { position: relative; padding-left: calc(var(--rail) + 14px + 2ch); text-indent: -2ch; }
@@ -88,7 +87,7 @@ tr.slot .free { width: 0; }
 .toc-q { font-size: 14px; }
 </style>
 </head>
-<body>
+<body class="nowrap">
 <header>
   <span class="path" id="path"><span class="dir"></span><span class="base"></span></span>
   <span id="error"></span>
@@ -113,10 +112,11 @@ tr.slot .free { width: 0; }
 <script type="application/json" id="page-data">__OVERLOOK_DATA__</script>
 <script>/*__OVERLOOK_MARKDOWN_IT__*/</script>
 <script>/*__OVERLOOK_HIGHLIGHT__*/</script>
+<script>/*__OVERLOOK_SHIKI__*/</script>
 <script>/*__OVERLOOK_SHARED_JS__*/</script>
 <script>
 (() => {
-  const {applyTheme, esc, highlightLines, codeHTML, renderMarkdown, fuzzy, textSearch} = shared;
+  const {applyTheme, isLight, esc, highlightLines, codeHTML, renderMarkdown, fuzzy, textSearch} = shared;
   const pageData = JSON.parse(document.getElementById('page-data').textContent);
   applyTheme(pageData);
   // the page is a local file, so every call names the server in full
@@ -165,14 +165,6 @@ tr.slot .free { width: 0; }
   const seti = new FontFace('seti', Uint8Array.from(atob(pageData.iconFont), (c) => c.charCodeAt(0)));
   document.fonts.add(seti);
   seti.load().catch(() => document.documentElement.classList.add('no-icons'));
-  // the colors come in two sets, and the page's background, not the system's look, tells which one is readable
-  const lightPage = (() => {
-    const c = document.createElement('canvas').getContext('2d');
-    c.fillStyle = getComputedStyle(document.body).backgroundColor;
-    c.fillRect(0, 0, 1, 1);
-    const [r, g, b] = c.getImageData(0, 0, 1, 1).data;
-    return r * 0.299 + g * 0.587 + b * 0.114 > 140;
-  })();
   const iconHTML = (path) => {
     const base = path.slice(path.lastIndexOf('/') + 1).toLowerCase();
     let name = Object.hasOwn(iconNames, base) ? iconNames[base] : '';
@@ -181,7 +173,7 @@ tr.slot .free { width: 0; }
       if (Object.hasOwn(extensions, ext)) name = extensions[ext];
     }
     const [glyph, dark, light] = icons[name || plain];
-    const color = lightPage ? light : dark;
+    const color = isLight() ? light : dark;
     return '<span class="ic" data-ic="' + glyph + '"' + (color ? ' style="color:' + color + '"' : '') + '></span>';
   };
 
@@ -356,7 +348,7 @@ tr.slot .free { width: 0; }
           '" data-new="' + (newLine || '') + '"><span class="sg">' + sign + '</span>' + html + '</div>');
       }
     }
-    return '<pre class="code diff">' + out.join('') + '</pre>';
+    return '<pre class="code diff"' + (lang ? ' data-lang="' + esc(lang) + '"' : '') + '>' +out.join('') + '</pre>';
   };
   const setCur = (i, block = 'nearest') => {
     if (blocks[cur]) blocks[cur].classList.remove('cur');
