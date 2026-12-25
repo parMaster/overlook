@@ -287,6 +287,68 @@ type fileReply struct {
 	Text    *string  `json:"text,omitempty"`
 	Image   *picture `json:"image,omitempty"`
 	Message string   `json:"message,omitempty"`
+	Marks   []mark   `json:"marks,omitempty"`
+}
+
+// mark is a run of lines that differ from the last commit: "add", "mod", or "del" for lines that are gone after First.
+type mark struct {
+	Kind  string `json:"kind"`
+	First int    `json:"first"`
+	Last  int    `json:"last"`
+}
+
+// markedFile returns a file with marks on its uncommitted changes, staged or not; old is its name before a rename.
+func markedFile(root, path, old string) (fileReply, error) {
+	reply, err := fileText(root, path)
+	if err != nil || reply.Text == nil {
+		return reply, err
+	}
+	args := []string{"diff", "HEAD", "--no-ext-diff", "--no-textconv", "--no-color", "-M", "-U0", "--"}
+	if old != "" {
+		if _, err := resolve(root, old); err != nil {
+			return fileReply{}, err
+		}
+		args = append(args, old)
+	}
+	// a rewritten file has all its old and new lines in the diff
+	limit := 4 * maxBytes
+	code, out, err := git(root, limit, append(args, path)...)
+	if err != nil {
+		return fileReply{}, err
+	}
+	if len(out) <= limit && code == 0 {
+		reply.Marks = parseMarks(string(out))
+	}
+	return reply, nil
+}
+
+// parseMarks reads the marks from a diff of one file without context lines. A new file has none, as all of it is new.
+func parseMarks(diff string) []mark {
+	var marks []mark
+	files := 0
+	// a line of the file itself starts with a sign, so it can't look like a header
+	for line := range strings.SplitSeq(diff, "\n") {
+		if strings.HasPrefix(line, "diff --git ") {
+			files++
+		}
+		if files > 1 || strings.HasPrefix(line, "new file mode ") {
+			return nil
+		}
+		m := hunkHeader.FindStringSubmatch(line)
+		if m == nil {
+			continue
+		}
+		first, removed, added := number(m[3]), count(m[2]), count(m[4])
+		switch {
+		case added == 0:
+			marks = append(marks, mark{"del", first, first})
+		case removed == 0:
+			marks = append(marks, mark{"add", first, first + added - 1})
+		default:
+			marks = append(marks, mark{"mod", first, first + added - 1})
+		}
+	}
+	return marks
 }
 
 func fileText(root, path string) (fileReply, error) {

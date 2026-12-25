@@ -102,7 +102,7 @@ func (s *server) get(w http.ResponseWriter, r *http.Request, name string) {
 	case name == "folder":
 		data, err = folder(s.root, path)
 	case name == "file":
-		data, err = fileText(s.root, path)
+		data, err = markedFile(s.root, path, query.Get("old"))
 	case name == "diff" && (group == "staged" || group == "unstaged" || group == "untracked"):
 		data, err = diff(s.root, path, query.Get("old"), group)
 	default:

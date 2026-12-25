@@ -60,6 +60,19 @@ html:not([data-style="terminal"]) #doc { font-size: 17px; }
 .nowrap #doc.flat pre.code { width: max-content; min-width: 100%; }
 .nowrap pre.code .cl { white-space: pre; }
 
+/* change marks in the rail: green for new lines, striped blue for changed ones, a red arrow where lines are gone */
+#doc [data-mark] { --mark: var(--accent); --stripe: repeating-linear-gradient(-45deg, var(--mark) 0 2px, transparent 2px 4px); }
+#doc [data-mark="add"] { --mark: var(--chg); --stripe: linear-gradient(var(--mark) 0 0); }
+#doc :is([data-mark="del"], [data-mark="top"]) { --mark: var(--bad); --stripe: linear-gradient(var(--mark) 0 0); }
+#doc.flat .cl[data-mark] { position: relative; }
+#doc.flat .cl[data-mark]::after { content: ""; position: absolute; left: calc(var(--rail) - 9px); top: 0; bottom: 0; width: 4px; background: var(--stripe); }
+#doc.flat .cl:is([data-mark="del"], [data-mark="top"])::after { top: auto; bottom: -5px; width: 0; background: none;
+  border: 5px solid transparent; border-left: 7px solid var(--mark); border-right: 0; }
+#doc.flat .cl[data-mark="top"]::after { top: -5px; bottom: auto; }
+/* a block of rendered markdown can't hold a stripe of its own height, so its line number carries one */
+#doc:not(.flat) [data-mark]::before { box-sizing: border-box; width: calc(var(--rail) - 5px); padding-right: 9px; background: var(--stripe) right / 4px 100% no-repeat; }
+#doc:not(.flat) .cl[data-mark]::before { margin-top: 0; line-height: 24px; }
+
 #sheet:has(.diff) { --rail: 104px; }
 #doc .diff .cl[data-ls]::before { content: attr(data-old); width: 44px; }
 #doc .diff .cl[data-ls]::after {
@@ -114,7 +127,7 @@ tr.slot .free { width: 0; }
 <div id="main"><div id="sheet"><div id="doc"></div></div></div>
 <footer>
   <span><b>tab</b> pane</span><span><b>⇧↑↓</b> scroll file</span><span><b>⌘P</b> find file</span><span><b>/</b> search</span>
-  <span><b>c</b> changes</span><span><b>d</b> diff</span><span><b>s</b> source</span><span><b>a</b> note</span><span><b>f</b> file note</span>
+  <span><b>c</b> changes</span><span><b>d</b> diff</span><span><b>[ ]</b> change</span><span><b>s</b> source</span><span><b>a</b> note</span><span><b>f</b> file note</span>
   <span><b>n p</b> next, previous note</span><span><b>m</b> notes</span>
   <span><b>i</b> ignored</span><span><b>w</b> wrap</span><span><b>r</b> refresh</span><span><b>q</b> close</span>
 </footer>
@@ -369,8 +382,10 @@ tr.slot .free { width: 0; }
     if (block) blocks[cur].scrollIntoView({block});
   };
   const goLine = (line) => {
-    let at = blocks.findIndex((b) => Number(b.dataset.ls) <= line && Number(b.dataset.le) >= line);
-    if (at < 0) at = blocks.findIndex((b) => Number(b.dataset.ls) >= line);
+    // a removed line of a diff has the number it had in the old file
+    const isNew = (b) => b.dataset.side === 'new';
+    let at = blocks.findIndex((b) => isNew(b) && firstOf(b) <= line && lastOf(b) >= line);
+    if (at < 0) at = blocks.findIndex((b) => isNew(b) && firstOf(b) >= line);
     setCur(at < 0 ? blocks.length - 1 : at, 'center');
   };
   const isSVG = (path) => /\.svg$/i.test(path);
@@ -411,6 +426,33 @@ tr.slot .free { width: 0; }
       await img.decode();
     } catch { /* a bad address or a broken image */ }
   }));
+  // puts the uncommitted changes of a file on its blocks; a markdown block changed in part counts as changed
+  const markBlocks = (marks) => {
+    if (!marks.length) return;
+    const byLine = new Map();
+    marks.forEach((m, i) => { for (let l = m.first || 1; l <= (m.last || 1); l++) byLine.set(l, i); });
+    const put = (b, i, kind) => { b.dataset.mark = kind; b.dataset.change = i; };
+    const placed = new Set();
+    for (const b of blocks) {
+      for (let l = firstOf(b); l <= lastOf(b); l++) {
+        if (!byLine.has(l)) continue;
+        const i = byLine.get(l);
+        const {kind, first, last} = marks[i];
+        const whole = kind === 'add' ? first <= firstOf(b) && last >= lastOf(b) : kind !== 'del' || !first || first === lastOf(b);
+        put(b, i, !whole ? 'mod' : kind === 'del' && !first ? 'top' : kind);
+        placed.add(i);
+        break;
+      }
+    }
+    // what is gone from markdown was often after an empty line, which is in no block
+    marks.forEach((m, i) => {
+      if (m.kind !== 'del' || placed.has(i)) return;
+      const before = blocks.findLast((b) => lastOf(b) <= m.first);
+      const after = blocks.find((b) => firstOf(b) > m.first);
+      if (before && !before.dataset.mark) put(before, i, 'del');
+      else if (after && !after.dataset.mark) put(after, i, 'top');
+    });
+  };
   const draw = (reply) => {
     doc.className = 'flat';
     if (reply.message !== undefined) doc.innerHTML = '<div class="msg">' + esc(reply.message) + '</div>';
@@ -421,6 +463,7 @@ tr.slot .free { width: 0; }
     else doc.innerHTML = codeHTML(reply.text, 1, reply.text.length > HIGHLIGHT_LIMIT ? '' : langOf(view.path));
     blocks = Array.from(doc.querySelectorAll('[data-ls]'));
     if (!reply.hunks) for (const b of blocks) { b.dataset.file = view.path; b.dataset.side = 'new'; }
+    markBlocks(reply.marks || []);
     cur = -1;
   };
   const readTexts = (reply) => {
@@ -481,7 +524,54 @@ tr.slot .free { width: 0; }
     }
     if (ta) { ta.focus({preventScroll: true}); ta.setSelectionRange(...caret); }
   };
-  const load = (v) => (v.group ? ask('diff', {path: v.path, old: v.old || '', group: v.group}) : ask('file', {path: v.path}));
+  const load = (v) => {
+    if (v.group) return ask('diff', {path: v.path, old: v.old || '', group: v.group});
+    const renamed = [...repo.staged, ...repo.unstaged].find((e) => e.path === v.path && e.mark === 'R');
+    return ask('file', {path: v.path, old: renamed ? renamed.old : ''});
+  };
+  // the first block of each change on screen, in a file as well as in a diff
+  const changeStarts = () => {
+    const changeOf = (b) => (!b ? undefined : view.group ? b.matches('.add, .del') || undefined : b.dataset.change);
+    return blocks.flatMap((b, i) => (changeOf(b) !== undefined && changeOf(b) !== changeOf(blocks[i - 1]) ? [i] : []));
+  };
+  // the order of the sidebar: in each folder its folders come first
+  const inTreeOrder = (a, b) => {
+    const x = a.split('/');
+    const y = b.split('/');
+    let i = 0;
+    while (i < x.length - 1 && i < y.length - 1 && x[i] === y[i]) i++;
+    return (i === x.length - 1) - (i === y.length - 1) || cmp(x[i], y[i]);
+  };
+  const changedViews = (asDiffs) => {
+    if (asDiffs) return ['staged', 'unstaged', 'untracked'].flatMap((group) => repo[group].map((e) => ({path: e.path, old: e.old, group})));
+    const byPath = new Map([...repo.staged, ...repo.unstaged, ...repo.untracked].map((e) => [e.path, e]));
+    // the picture of an SVG has no lines, so its changes are in the source
+    return Array.from(byPath.values(), (e) => ({path: e.path, source: isSVG(e.path) && e.mark === 'M'})).sort((a, b) => inTreeOrder(a.path, b.path));
+  };
+  // ] and [ go to the next and previous change of the repo; a file without marks, like a new one, is a single stop
+  const stepChange = (dir) => {
+    // the blocks still belong to the file before
+    if (view && drawn !== view) return;
+    const starts = view ? changeStarts() : [];
+    const at = dir > 0 ? starts.find((i) => i > cur) : starts.findLast((i) => i < cur);
+    if (at !== undefined) { setPane('main'); setCur(at, 'center'); return; }
+    const asDiffs = view ? !!view.group : tab === 'changes';
+    const all = changedViews(asDiffs);
+    if (!all.length) { showError('no changes in this repo'); return; }
+    let to = view ? all.findIndex((v) => v.path === view.path && (v.group || '') === (view.group || '')) : -1;
+    if (to >= 0) to += dir;
+    else if (!view || asDiffs) to = dir > 0 ? 0 : -1;
+    else {
+      // from an unchanged file to its nearest changed neighbor
+      const after = all.findIndex((v) => inTreeOrder(v.path, view.path) > 0);
+      to = (after < 0 ? all.length : after) - (dir > 0 ? 0 : 1);
+    }
+    const next = all[(to + all.length) % all.length];
+    setPane('main');
+    if (tab === 'files') { unfoldTo(next.path); drawSide(':' + next.path, true); }
+    else if (!asDiffs) select(rows.findIndex((r) => r.path === next.path));
+    open({...next, step: dir});
+  };
   const show = async (next) => {
     if (editing && !isIn(editing.note, next)) commit();
     // only the source of an SVG has lines to go to
@@ -499,10 +589,11 @@ tr.slot .free { width: 0; }
     readTexts(reply);
     placeNotes();
     main.scrollTo(0, 0);
-    if (next.line) goLine(next.line); else setCur(0, '');
+    const stop = next.step ? changeStarts().at(next.step > 0 ? 0 : -1) : undefined;
+    if (next.line) goLine(next.line); else if (stop !== undefined) setCur(stop, 'center'); else setCur(0, '');
     const goal = blocks[cur];
     // the images above the line push it away once they load
-    loadImages().then(() => { if (next.line && goal && blocks[cur] === goal) goal.scrollIntoView({block: 'center'}); });
+    loadImages().then(() => { if ((next.line || stop !== undefined) && goal && blocks[cur] === goal) goal.scrollIntoView({block: 'center'}); });
     searchAgain();
     for (const el of side.querySelectorAll('.row')) el.classList.toggle('shown', isShown(rows[el.dataset.i]));
     // d changes what is shown without a move in the sidebar, so the selection follows it
@@ -526,7 +617,10 @@ tr.slot .free { width: 0; }
   // d walks file → unstaged diff → staged diff → file, through the ones that exist
   const nextDiff = () => {
     if (!view) return;
-    const line = blocks[cur] && blocks[cur].dataset.side === 'new' ? Number(blocks[cur].dataset.ls) : 0;
+    // a removed line is not in the file, so the line after it keeps the place
+    const isNew = (b) => b.dataset.side === 'new';
+    const near = blocks.slice(Math.max(cur, 0)).find(isNew) || blocks.findLast(isNew);
+    const line = near ? firstOf(near) : 0;
     const stops = [{path: view.path, line}];
     for (const group of ['unstaged', 'staged', 'untracked']) {
       const e = repo[group].find((x) => x.path === view.path);
@@ -734,7 +828,7 @@ tr.slot .free { width: 0; }
     });
   };
 
-  // text search in the open file: / opens the list, ] and [ step, esc clears
+  // text search in the open file: / opens the list, ] and [ step through the matches, esc clears
   const searchBtn = $('search-btn');
   let search = null;                 // {typed, path, hits, i}
   const startSearch = (typed, el) => {
@@ -767,8 +861,9 @@ tr.slot .free { width: 0; }
     // unwrapped code can hold the match off to the side
     if (r.left < box.left || r.right > box.right) main.scrollLeft += r.left - (box.left + box.right) / 2;
   };
-  const stepHit = (dir) => {
-    if (!search) return;
+  // a search takes the keys over until esc clears it
+  const step = (dir) => {
+    if (!search) { stepChange(dir); return; }
     search.i = (search.i + dir + search.hits.length) % search.hits.length;
     showHit();
   };
@@ -933,7 +1028,7 @@ tr.slot .free { width: 0; }
   };
   const KEYS = {
     ArrowDown: () => move(1), ArrowUp: () => move(-1), ArrowLeft: left, ArrowRight: right, Enter: () => { if (pane === 'side') openRow(rows[sel]); else noteLine(); },
-    Tab: () => setPane(pane === 'side' ? 'main' : 'side'), '/': openSearch, ']': () => stepHit(1), '[': () => stepHit(-1), Escape: clearSearch, c: () => setTab(tab === 'files' ? 'changes' : 'files'),
+    Tab: () => setPane(pane === 'side' ? 'main' : 'side'), '/': openSearch, ']': () => step(1), '[': () => step(-1), Escape: clearSearch, c: () => setTab(tab === 'files' ? 'changes' : 'files'),
     d: nextDiff, s: toggleSource, i: () => toggleIgnored().catch(showError), w: () => document.body.classList.toggle('nowrap'),
     a: noteLine, f: noteFile, n: () => stepNote(1), p: () => stepNote(-1), m: openNotes,
     r: () => (ready ? refreshNow() : start()), q: close, g: () => ends(false), Home: () => ends(false), G: () => ends(true), End: () => ends(true),

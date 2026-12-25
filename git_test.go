@@ -257,6 +257,40 @@ func TestDiffOfAnImageHasBothSides(t *testing.T) {
 	equal(t, r.diff("data.bin", "", "staged"), diffReply{Notes: []string{binaryNote}, Hunks: []hunk{}})
 }
 
+func TestMarksShowUncommittedChanges(t *testing.T) {
+	r := newRepo(t)
+	marks := func(path, old string) []mark {
+		t.Helper()
+		got, err := markedFile(r.root, path, old)
+		check(t, err)
+		return got.Marks
+	}
+	r.write("a.txt", "one\n")
+	// nothing is committed yet
+	equal(t, marks("a.txt", ""), []mark(nil))
+
+	lines := "1\n2\n3\n4\n5\n6\n7\n8\n9\n"
+	r.commit("a.txt", lines, "top.txt", lines, "old.txt", lines)
+	equal(t, marks("a.txt", ""), []mark(nil))
+	// a staged change counts as much as an unstaged one, and text that looks like a hunk header doesn't
+	r.write("a.txt", "1\ntwo\n3\n4\n5\n6\n7\n8\n9\n")
+	r.git("add", "a.txt")
+	r.write("a.txt", "1\ntwo\n3\n@@ -1 +1 @@\nnew\n4\n5\n8\n9\n")
+	equal(t, marks("a.txt", ""), []mark{{"mod", 2, 2}, {"add", 4, 5}, {"del", 7, 7}})
+	r.write("top.txt", "2\n3\n4\n5\n6\n7\n8\n9\n")
+	equal(t, marks("top.txt", ""), []mark{{"del", 0, 0}})
+
+	r.git("mv", "old.txt", "new.txt")
+	r.write("new.txt", lines+"10\n")
+	equal(t, marks("new.txt", "old.txt"), []mark{{"add", 10, 10}})
+	r.write("fresh.txt", "x\n")
+	equal(t, marks("fresh.txt", ""), []mark(nil))
+	r.git("add", "fresh.txt")
+	equal(t, marks("fresh.txt", ""), []mark(nil))
+	_, err := markedFile(r.root, "a.txt", "../x")
+	equal(t, errors.Is(err, errRefused), true)
+}
+
 func TestBrowsingLeavesTheIndexAlone(t *testing.T) {
 	r := newRepo(t)
 	r.commit("a.txt", "one\n", "b.txt", "two\n")

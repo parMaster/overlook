@@ -39,7 +39,23 @@ func TestScreenshot(t *testing.T) {
 		check(t, err)
 		r.write(name, string(body))
 	}
+	// an older agterm.go is committed, so the open file has a mark of each kind
+	now, err := os.ReadFile("agterm.go")
+	check(t, err)
+	older := string(now)
+	for _, c := range [][2]string{
+		{"\tcmd.Stdout, cmd.Stderr = &stdout, &stderr\n\terr := cmd.Run()\n", ""},
+		{"\t\tres.code, res.stderr = -1, err.Error()\n", "\t\tres.code = -1\n"},
+		{"\treturn run(cmp.Or(os.Getenv(\"AGTERMCTL\")", "\t// the socket is set\n\treturn run(cmp.Or(os.Getenv(\"AGTERMCTL\")"},
+	} {
+		if !strings.Contains(older, c[0]) {
+			t.Fatalf("agterm.go has no %q any more", c[0])
+		}
+		older = strings.Replace(older, c[0], c[1], 1)
+	}
+	r.write("agterm.go", older)
 	r.commit()
+	r.write("agterm.go", string(now))
 	// a few changes, so the sidebar has marks
 	for _, name := range []string{"README.md", "git.go", "assets/shared.css"} {
 		body, err := os.ReadFile(name)

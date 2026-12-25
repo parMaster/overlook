@@ -45,6 +45,7 @@ The key types into whatever has the focus, so don't press it in vim or with a ha
 - **Files** is the tree of tracked and untracked files, with change marks. `vendor/` starts folded. In a repo with over 1000 files of its own, every folder does.
 - **Changes** lists the staged, unstaged and untracked files. A partly staged file is in two groups, and each entry opens its own diff.
 - Code is highlighted, and markdown opens rendered. PNG, JPEG, GIF, WebP, BMP and ICO images up to 20 MB are shown, also inside markdown, and the diff of one shows it before and after. An SVG opens as a picture too. A text file or diff over 1 MB, or any other binary file, shows a short message instead.
+- An open file has marks beside its line numbers for everything that is not committed yet, staged or not. Green is a new line, striped blue is a changed one, and a red arrow shows where lines are gone. A file that is new as a whole has no marks.
 - The page reads the repo again when it gets focus. The open file, the scroll position and the unfolded folders stay.
 - **Notes** go on a line of code, a markdown block, a line of a diff or a whole file. Press `a` or click a line number. Closing the page keeps them, even a half-written one, until the system cleans its temp folder. Each session and repo has its own. In Ghostty each terminal counts as a session, so notes stay with the tab or split they were written from.
 - A note follows its line when the file changes. When the line is gone, the note is marked outdated. A note on a staged diff shows only there, because the staged file can have other line numbers than the file on disk.
@@ -57,7 +58,8 @@ The key types into whatever has the focus, so don't press it in vim or with a ha
 | `⇧↑` / `⇧↓`, `⇧PgUp` / `⇧PgDn` | scroll the file while the sidebar keeps the focus |
 | `tab` | switch between the sidebar and the file |
 | `⌘P` | find a file by name, also while you type a note; finds ignored files too while `i` shows them |
-| `/` | search the open file; `]` / `[` step through the matches, `esc` clears them |
+| `]` / `[` | next / previous change in the repo, on from one changed file to the next; among diffs when a diff is open |
+| `/` | search the open file; `]` / `[` step through the matches until `esc` clears them |
 | `c` | switch between Files and Changes |
 | `d` | step through the file, its unstaged diff and its staged diff |
 | `s` | markdown and SVG: rendered or source |
