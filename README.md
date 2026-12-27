@@ -2,9 +2,9 @@
 
 Browse a Git repo beside your terminal agent, and leave review notes on its files and diffs. One key opens the repo over your [agterm](https://github.com/umputun/agterm) session, or in a window of its own in [Ghostty](https://ghostty.org) on macOS. Submitted notes go back to the agent in the pane you came from.
 
-![Overlook shows the file tree on the left and a Go file on the right, with a review note under one line](docs/screenshot.png)
+**[Try it in your browser](https://overlook.sqst.dev)**, with nothing to install. The demo is the real page, opened on a copy of this repo: step through the changes, write a note, submit it, and see what the agent gets.
 
-Try it in your browser at [overlook.sqst.dev](https://overlook.sqst.dev).
+[![Overlook shows the file tree on the left and a Go file on the right, with a review note under one line](docs/screenshot.png)](https://overlook.sqst.dev)
 
 Needs agterm 0.48+ or Ghostty 1.3+, `git`, and Go 1.25+ to install it.
 
