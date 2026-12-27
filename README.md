@@ -4,6 +4,8 @@ Browse a Git repo beside your terminal agent, and leave review notes on its file
 
 ![Overlook shows the file tree on the left and a Go file on the right, with a review note under one line](docs/screenshot.png)
 
+Try it in your browser at [overlook.sqst.dev](https://overlook.sqst.dev).
+
 Needs agterm 0.48+ or Ghostty 1.3+, `git`, and Go 1.25+ to install it.
 
 ## Install
@@ -95,6 +97,8 @@ In Ghostty the window is a script that macOS's `osascript` runs. The command ret
 Go is highlighted by a bundle of [Shiki](https://shiki.style) with VS Code's Go grammar. `make shiki` builds it again from `tools/shiki`, which needs Node; the result is committed, so nothing else does.
 
 `make screenshot` draws the picture at the top again, after a change in how the page looks. It needs macOS, Chrome and the JetBrains Mono font.
+
+`make landing` builds the landing page in `landing/dist`. Its demo is the real page with recorded replies, made from the tracked files of the clone. On the web server, `LANDING_DIR=/path/to/served make landing-deploy` builds it and copies it there. It needs only Go and `git`. Never serve the clone itself, because it holds `.git`.
 
 To release, add a section to `CHANGELOG.md`, push, and push a `vX.Y.Z` tag once CI is green. `make update` picks up the tag and ignores untagged commits.
 
