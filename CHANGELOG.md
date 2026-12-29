@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- In agterm the page fills the whole session instead of floating with margins around it.
+
 ## 1.2.0 - 2026-12-25
 
 - Go code looks as it does in VS Code: the same grammar, the same colors, and bracket pairs colored by depth.

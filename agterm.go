@@ -66,7 +66,7 @@ func newOverlay(session, pane string) *overlay {
 
 func (o *overlay) open(pageFile string) error {
 	// a local file paints at once; a URL showed the web view's white until the first response was drawn
-	res := o.ctl("session", "overlay", "open", "--html", pageFile, "--js", "--chromeless", "--size-percent", "95",
+	res := o.ctl("session", "overlay", "open", "--html", pageFile, "--js", "--chromeless",
 		"--target", o.session, "--json")
 	var reply struct {
 		OK     bool

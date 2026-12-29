@@ -75,7 +75,7 @@ func TestStopsAfterTheOverlayCloses(t *testing.T) {
 
 	eventually(t, "the first poll", func() bool { return strings.Contains(c.log(), "tree --json") })
 	opened := regexp.MustCompile(`session overlay open --html \S+/overlook/page-[0-9a-f]{16}\.html --js --chromeless ` +
-		`--size-percent 95 --target S --json --socket /tmp/a b\.sock`)
+		`--target S --json --socket /tmp/a b\.sock`)
 	if !opened.MatchString(c.log()) {
 		t.Errorf("no overlay was opened: %s", c.log())
 	}
