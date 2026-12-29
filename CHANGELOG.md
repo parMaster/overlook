@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.1 - 2026-12-30
 
 - In agterm the page fills the whole session instead of floating with margins around it.
 
